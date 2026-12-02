@@ -4,6 +4,7 @@ import re
 import statistics
 import subprocess
 import time
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -14,7 +15,7 @@ failed = []
 
 
 def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=45).strip()
+    return subprocess.check_output(["adb", *args], text=True, timeout=180 if args[0] == "install" else 45).strip()
 
 
 def ui():
@@ -80,25 +81,55 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
             xml = capture(pkg, "draft")
             expected = "Help me compare my options" if module == "app" else "Give me a clinical study question"
             verify("starter_edits_draft", any(expected in n.get("text", "") for n in ET.fromstring(xml).iter("node") if n.get("class") == "android.widget.EditText"))
-            for title in ("Agents", "Models", "Settings", "Chat"):
+            for title in ("Models", "Settings", "Chat" if module == "app" else "Consult"):
                 if tap(ui(), title):
                     current = capture(pkg, title)
                     verify(f"navigate_{title}", any(n.get("selected") == "true" and node(ET.tostring(n, encoding="unicode"), title) is not None for n in ET.fromstring(current).iter("node")))
                 else:
                     verify(f"navigate_{title}", False)
         else:
-            for title in ("CLI Console", "Tunneling", "Telemetry"):
-                xml = ui()
-                if not tap(xml, title):
-                    visible = node(xml, "Local Models") or node(xml, "Tunneling")
-                    if visible is not None:
-                        a, y, b, z = map(int, re.findall(r"\d+", visible.get("bounds")))
-                        adb("shell", "input", "swipe", "950", str((y+z)//2), "180", str((y+z)//2), "450")
-                    tapped = tap(ui(), title)
-                else:
-                    tapped = True
+            tabs = ("Local Models", "CLI Console", "Tunneling", "Telemetry", "Cloud Gateway", "Clients", "API Keys", "Logs", "Quickstart")
+            for title in tabs:
+                for attempt in range(5):
+                    xml = ui()
+                    if tap(xml, title):
+                        break
+                    anchors = [node(xml, label) for label in tabs]
+                    anchor = next((item for item in anchors if item is not None), None)
+                    if anchor is None:
+                        break
+                    x1, y1, x2, y2 = map(int, re.findall(r"\d+", anchor.get("bounds")))
+                    y = str((y1 + y2) // 2)
+                    adb("shell", "input", "swipe", "960", y, "160", y, "400")
                 current = capture(pkg, title.replace(" ", "-"))
-                verify(f"navigate_{title}", tapped and any(n.get("selected") == "true" and node(ET.tostring(n, encoding="unicode"), title) is not None for n in ET.fromstring(current).iter("node")))
+                verify(f"navigate_{title}", any(n.get("selected") == "true" and node(ET.tostring(n, encoding="unicode"), title) is not None for n in ET.fromstring(current).iter("node")))
+            verify("start_control", tap(ui(), "Start"))
+            port = adb("forward", "tcp:0", "tcp:8080")
+            url = f"http://127.0.0.1:{port}/health"
+            try:
+                deadline = time.monotonic() + 15
+                healthy = False
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(url, timeout=2) as response:
+                            healthy = response.status == 200
+                            break
+                    except OSError:
+                        time.sleep(0.4)
+                verify("local_health_endpoint", healthy)
+                verify("stop_control", tap(ui(), "Stop"))
+                for attempt in range(15):
+                    try:
+                        urllib.request.urlopen(url, timeout=1).close()
+                        time.sleep(0.3)
+                    except OSError:
+                        break
+                else:
+                    verify("stopped_endpoint_closed", False)
+                if "stopped_endpoint_closed" not in results[pkg]:
+                    verify("stopped_endpoint_closed", healthy)
+            finally:
+                adb("forward", "--remove", f"tcp:{port}")
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         adb("shell", "am", "start", "-W", "-n", component)
         xml = capture(pkg, "resume")
