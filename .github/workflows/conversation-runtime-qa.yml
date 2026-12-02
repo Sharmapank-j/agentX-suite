@@ -1,0 +1,47 @@
+name: Android conversation runtime verification
+on:
+  pull_request:
+    branches: [design/conversation-workspace]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the release APKs built for the redesign
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..60}; do
+            if gh run download 46799569230 --name agentx-suite-release-apks --dir apks; then
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise all three releases
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          disable-animations: false
+          script: python3 scripts/verify_conversation_release.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-runtime-api-${{ matrix.api }}
+          path: runtime-evidence/
