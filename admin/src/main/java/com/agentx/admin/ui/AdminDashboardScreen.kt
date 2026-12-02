@@ -1,5 +1,6 @@
 package com.agentx.admin.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.BorderStroke
@@ -160,47 +161,14 @@ fun AdminDashboardScreen(
     val serverUrl = "http://${state.telemetry.ipAddress}:${state.telemetry.port}"
     val globalUrl = state.tunnelConfig.publicUrl?.takeIf { state.tunnelConfig.isEnabled && it.isNotBlank() }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "serverPulse")
-    val beaconAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "beaconAlpha"
-    )
+    var showServerDetails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ServerGlass,
-                            border = BorderStroke(1.dp, if (state.telemetry.isRunning) MatrixGreenBright.copy(alpha = beaconAlpha) else ServerBorder),
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Dns,
-                                    contentDescription = "Server Hub",
-                                    tint = if (state.telemetry.isRunning) MatrixGreenBright else ServerTextSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (state.telemetry.isRunning) MatrixGreenBright else RoseError)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AgentX Serve", fontWeight = FontWeight.Bold, color = ServerTextPrimary)
-                    }
+                    Text("AgentX Serve", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold, color = ServerTextPrimary)
                 },
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = ServerVoid
@@ -220,20 +188,19 @@ fun AdminDashboardScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .animateContentSize(),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (state.telemetry.isRunning) ServerGlassElevated else ServerSurface
                 ),
                 border = BorderStroke(
                     1.dp,
-                    if (state.telemetry.isRunning) MatrixGreenBright.copy(alpha = beaconAlpha) else ServerBorder
+                    if (state.telemetry.isRunning) MatrixGreenBright.copy(alpha = 0.45f) else ServerBorder
                 ),
                 shape = RoundedCornerShape(22.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -245,22 +212,14 @@ fun AdminDashboardScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                if (state.telemetry.isRunning) "SERVER ONLINE • ${state.servingMode.label}" else "SERVER STOPPED",
+                                if (state.telemetry.isRunning) "Server running" else "Server stopped",
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontSize = 17.sp,
-                                color = if (state.telemetry.isRunning) MatrixGreenBright else ServerTextSecondary
+                                color = if (state.telemetry.isRunning) MatrixGreenBright else ServerTextPrimary
                             )
-                            if (state.telemetry.isRunning && globalUrl != null) {
-                                Text(
-                                    "🌍 Universal Serving Active (Any Network / 4G / 5G / Wi-Fi)",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF67E8F9)
-                                )
-                            }
                             Text(
-                                if (state.telemetry.isRunning) serverUrl else "Tap Start to host endpoints",
+                                if (state.telemetry.isRunning) serverUrl else "Port ${state.selectedPort}",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 13.sp,
                                 color = if (state.telemetry.isRunning) MatrixGreenBright.copy(alpha = 0.85f) else ServerTextSecondary
@@ -286,223 +245,234 @@ fun AdminDashboardScreen(
                     }
 
                     if (state.telemetry.isRunning) {
-                        // SECTION A: Global Public WAN (Universal Serving)
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (globalUrl != null) Color(0xFF064E3B).copy(alpha = 0.25f) else ServerGlass,
-                            border = BorderStroke(1.dp, if (globalUrl != null) Color(0xFF10B981) else ServerBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        TextButton(onClick = { showServerDetails = true }) { Text("Connection details") }
+                        if (showServerDetails) {
+                            androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showServerDetails = false }) {
+                                Column(
+                                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("🌐", fontSize = 15.sp)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            "PUBLIC WAN ROUTE",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            color = if (globalUrl != null) Color(0xFF67E8F9) else ServerTextSecondary
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Connection details", style = MaterialTheme.typography.titleLarge)
+                                    // SECTION A: Global Public WAN (Universal Serving)
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = when (state.tunnelConfig.status) {
-                                            TunnelStatus.CONNECTED -> Color(0xFF10B981)
-                                            TunnelStatus.STARTING -> Color(0xFFF59E0B)
-                                            TunnelStatus.ERROR -> Color(0xFFEF4444)
-                                            TunnelStatus.STOPPED -> ServerBorder
-                                        }
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (globalUrl != null) Color(0xFF064E3B).copy(alpha = 0.25f) else ServerGlass,
+                                        border = BorderStroke(1.dp, if (globalUrl != null) Color(0xFF10B981) else ServerBorder),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(
-                                            if (state.tunnelConfig.status == TunnelStatus.CONNECTED) "ANY NETWORK" else state.tunnelConfig.status.label,
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("🌐", fontSize = 15.sp)
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        "PUBLIC WAN ROUTE",
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        color = if (globalUrl != null) Color(0xFF67E8F9) else ServerTextSecondary
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = when (state.tunnelConfig.status) {
+                                                        TunnelStatus.CONNECTED -> Color(0xFF10B981)
+                                                        TunnelStatus.STARTING -> Color(0xFFF59E0B)
+                                                        TunnelStatus.ERROR -> Color(0xFFEF4444)
+                                                        TunnelStatus.STOPPED -> ServerBorder
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        if (state.tunnelConfig.status == TunnelStatus.CONNECTED) "ANY NETWORK" else state.tunnelConfig.status.label,
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
 
-                                if (globalUrl != null) {
-                                    Text(
-                                        globalUrl,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = Color(0xFF67E8F9)
-                                    )
+                                            if (globalUrl != null) {
+                                                Text(
+                                                    globalUrl,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = Color(0xFF67E8F9)
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = { clipboard.setText(AnnotatedString(globalUrl)) },
+                                                        modifier = Modifier.weight(1f),
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Copy Public WAN", fontSize = 11.sp)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { clipboard.setText(AnnotatedString("$globalUrl/v1/chat/completions")) },
+                                                        modifier = Modifier.weight(1f),
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Copy /chat WAN", fontSize = 11.sp)
+                                                    }
+                                                }
+                                            } else if (state.tunnelConfig.status == TunnelStatus.STARTING) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFFF59E0B))
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Text("Allocating public HTTPS route for cellular & remote access...", fontSize = 12.sp, color = Color(0xFFF59E0B))
+                                                }
+                                            } else {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Public route offline (LAN only)", fontSize = 12.sp, color = ServerTextSecondary)
+                                                    TextButton(onClick = { viewModel.startTunnel(TunnelProvider.PINGGY) }) {
+                                                        Text("Start Public Route", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MatrixGreenBright)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // SECTION B: Local LAN Buttons
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         OutlinedButton(
-                                            onClick = { clipboard.setText(AnnotatedString(globalUrl)) },
+                                            onClick = { clipboard.setText(AnnotatedString(serverUrl)) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
                                             Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy Public WAN", fontSize = 11.sp)
+                                            Text("Copy Local LAN", fontSize = 11.sp)
                                         }
                                         OutlinedButton(
-                                            onClick = { clipboard.setText(AnnotatedString("$globalUrl/v1/chat/completions")) },
+                                            onClick = { clipboard.setText(AnnotatedString("$serverUrl/v1/chat/completions")) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
                                             Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy /chat WAN", fontSize = 11.sp)
+                                            Text("Copy /chat LAN", fontSize = 11.sp)
                                         }
                                     }
-                                } else if (state.tunnelConfig.status == TunnelStatus.STARTING) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFFF59E0B))
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text("Allocating public HTTPS route for cellular & remote access...", fontSize = 12.sp, color = Color(0xFFF59E0B))
-                                    }
-                                } else {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+
+                                    // Web Chat Client Access Button
+                                    val webClientUrl = globalUrl ?: serverUrl
+                                    OutlinedButton(
+                                        onClick = { clipboard.setText(AnnotatedString(webClientUrl)) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text("Public route offline (LAN only)", fontSize = 12.sp, color = ServerTextSecondary)
-                                        TextButton(onClick = { viewModel.startTunnel(TunnelProvider.PINGGY) }) {
-                                            Text("Start Public Route", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MatrixGreenBright)
+                                        Text(
+                                            if (globalUrl != null) "🌐 Open Web Chat Client ($webClientUrl/) Anywhere"
+                                            else "🌐 Open Web Chat Client ($serverUrl/) on Local LAN",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    // Adaptive Thermal & Hardware Status HUD
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MatrixGreenBright.copy(alpha = 0.15f),
+                                                border = BorderStroke(1.dp, MatrixGreenBright.copy(alpha = 0.4f)),
+                                                modifier = Modifier.weight(1.2f)
+                                            ) {
+                                                Text(
+                                                    "⚡ ${state.cpuThreads}/${state.totalCpuCores} CPU Cores Active",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MatrixGreenBright,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color(0xFF10B981).copy(alpha = 0.15f),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "📡 mDNS Ready",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF10B981),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color(state.thermalSnapshot.status.badgeColorHex).copy(alpha = 0.15f),
+                                                border = BorderStroke(1.dp, Color(state.thermalSnapshot.status.badgeColorHex).copy(alpha = 0.5f)),
+                                                modifier = Modifier.weight(1.4f)
+                                            ) {
+                                                Text(
+                                                    "🌡️ ${state.thermalSnapshot.temperatureCelsius}°C • ${state.thermalSnapshot.status.label}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(state.thermalSnapshot.status.badgeColorHex),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    "🔋 ${state.thermalSnapshot.batteryPct}% ${if (state.thermalSnapshot.isCharging) "⚡" else ""}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            }
-                        }
-
-                        // SECTION B: Local LAN Buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { clipboard.setText(AnnotatedString(serverUrl)) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy Local LAN", fontSize = 11.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { clipboard.setText(AnnotatedString("$serverUrl/v1/chat/completions")) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy /chat LAN", fontSize = 11.sp)
-                            }
-                        }
-
-                        // Web Chat Client Access Button
-                        val webClientUrl = globalUrl ?: serverUrl
-                        OutlinedButton(
-                            onClick = { clipboard.setText(AnnotatedString(webClientUrl)) },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                if (globalUrl != null) "🌐 Open Web Chat Client ($webClientUrl/) Anywhere"
-                                else "🌐 Open Web Chat Client ($serverUrl/) on Local LAN",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        // Adaptive Thermal & Hardware Status HUD
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MatrixGreenBright.copy(alpha = 0.15f),
-                                    border = BorderStroke(1.dp, MatrixGreenBright.copy(alpha = 0.4f)),
-                                    modifier = Modifier.weight(1.2f)
-                                ) {
-                                    Text(
-                                        "⚡ ${state.cpuThreads}/${state.totalCpuCores} CPU Cores Active",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MatrixGreenBright,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color(0xFF10B981).copy(alpha = 0.15f),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        "📡 mDNS Ready",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF10B981),
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color(state.thermalSnapshot.status.badgeColorHex).copy(alpha = 0.15f),
-                                    border = BorderStroke(1.dp, Color(state.thermalSnapshot.status.badgeColorHex).copy(alpha = 0.5f)),
-                                    modifier = Modifier.weight(1.4f)
-                                ) {
-                                    Text(
-                                        "🌡️ ${state.thermalSnapshot.temperatureCelsius}°C • ${state.thermalSnapshot.status.label}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(state.thermalSnapshot.status.badgeColorHex),
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        "🔋 ${state.thermalSnapshot.batteryPct}% ${if (state.thermalSnapshot.isCharging) "⚡" else ""}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
                                 }
                             }
                         }
@@ -675,51 +645,18 @@ private fun LocalModelsTab(
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "Serving Architecture",
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = when (state.servingMode) {
-                            ServingMode.LOCAL_MODEL -> Color(0xFF10B981)
-                            ServingMode.CLOUD_GATEWAY -> Color(0xFF3B82F6)
-                            ServingMode.HYBRID -> Color(0xFF8B5CF6)
-                        }
-                    ) {
-                        Text(
-                            when (state.servingMode) {
-                                ServingMode.LOCAL_MODEL -> "100% OFFLINE"
-                                ServingMode.CLOUD_GATEWAY -> "CLOUD BACKED"
-                                ServingMode.HYBRID -> "HYBRID AUTO"
-                            },
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
+                Text("Inference mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     state.servingMode.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ServingMode.values().forEach { mode ->
@@ -729,8 +666,8 @@ private fun LocalModelsTab(
                             label = {
                                 Text(
                                     when (mode) {
-                                        ServingMode.LOCAL_MODEL -> "Local GGUF (llama.cpp)"
-                                        ServingMode.CLOUD_GATEWAY -> "Cloud Gemini"
+                                        ServingMode.LOCAL_MODEL -> "Local"
+                                        ServingMode.CLOUD_GATEWAY -> "Cloud"
                                         ServingMode.HYBRID -> "Hybrid"
                                     },
                                     fontSize = 12.sp,

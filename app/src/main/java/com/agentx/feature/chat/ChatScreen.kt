@@ -161,16 +161,6 @@ import kotlinx.coroutines.launch
 // ─────────────────────────────────────────────────────────────────────────────
 // WhatsApp-inspired color palette (private to this file)
 // ─────────────────────────────────────────────────────────────────────────────
-private val WA_BG = Color(0xFF0B141A)
-private val WA_SURFACE = Color(0xFF1F2C34)
-private val WA_USER_BUBBLE = Color(0xFF005C4B)
-private val WA_BOT_BUBBLE = Color(0xFF1F2C34)
-private val WA_INPUT_BG = Color(0xFF1F2C34)
-private val WA_BORDER = Color(0xFF2A3942)
-private val WA_ACCENT = Color(0xFF00A884)
-private val WA_TEXT_PRIMARY = Color(0xFFE9EDF0)
-private val WA_TEXT_SECONDARY = Color(0xFF8696A0)
-private val WA_TIMESTAMP = Color(0xFF8696A0)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -291,14 +281,14 @@ fun ChatScreen(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = WA_SURFACE,
+                drawerContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.widthIn(min = 320.dp, max = 360.dp)
             ) {
                 // Drawer Header — green gradient avatar + app name
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(WA_ACCENT.copy(alpha = 0.85f), WA_SURFACE)))
+                        .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), MaterialTheme.colorScheme.surfaceVariant)))
                         .padding(20.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -306,7 +296,7 @@ fun ChatScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(WA_ACCENT, Color(0xFF007A63)))),
+                                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Color(0xFF007A63)))),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -345,7 +335,7 @@ fun ChatScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(14.dp),
-                    color = WA_ACCENT
+                    color = MaterialTheme.colorScheme.primary
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
@@ -368,12 +358,12 @@ fun ChatScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = WA_BORDER, modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
 
                 Text(
                     text = "Recent Sessions",
                     style = MaterialTheme.typography.labelSmall,
-                    color = WA_TEXT_SECONDARY,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp)
                 )
 
@@ -387,7 +377,7 @@ fun ChatScreen(
                                     conv.title,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    color = if (isSelected) WA_ACCENT else WA_TEXT_PRIMARY,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
                             },
@@ -407,13 +397,13 @@ fun ChatScreen(
                                     Icon(
                                         Icons.Default.Delete,
                                         contentDescription = "Delete",
-                                        tint = if (isSelected) WA_ACCENT.copy(alpha = 0.7f) else WA_TEXT_SECONDARY,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             },
                             colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = WA_ACCENT.copy(alpha = 0.12f),
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                 unselectedContainerColor = Color.Transparent
                             ),
                             modifier = Modifier
@@ -424,7 +414,7 @@ fun ChatScreen(
                 }
 
                 // Drawer Bottom — model name + status row
-                HorizontalDivider(color = WA_BORDER, modifier = Modifier.padding(horizontal = 16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -435,13 +425,13 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (state.activeModel != null) WA_ACCENT else WA_TEXT_SECONDARY)
+                            .background(if (state.activeModel != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = state.activeModel?.name ?: "No model loaded",
                         style = MaterialTheme.typography.labelSmall,
-                        color = WA_TEXT_SECONDARY,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -449,7 +439,7 @@ fun ChatScreen(
                     Text(
                         text = if (state.activeModel != null) "Active" else "Idle",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (state.activeModel != null) WA_ACCENT else WA_TEXT_SECONDARY,
+                        color = if (state.activeModel != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -458,19 +448,17 @@ fun ChatScreen(
     ) {
         Scaffold(
             topBar = {
-                WhatsAppTopBar(
-                    conversationTitle = state.currentConversation?.title ?: "New Chat",
+                ConversationTopBar(
+                    conversationTitle = state.currentConversation?.title ?: "New chat",
                     activeModel = state.activeModel,
-                    modelStatus = state.modelStatus,
                     gatewayHealth = state.gatewayHealth,
                     cloudConfig = state.cloudConfig,
-                    isImeVisible = isImeVisible,
+                    inferenceMode = state.inferenceMode,
                     onTitleClick = {
                         renameText = state.currentConversation?.title ?: ""
                         showRenameDialog = true
                     },
                     onMenuClick = { scope.launch { drawerState.open() } },
-                    onModelBadgeClick = { showModelSwitcherSheet = true },
                     onNewChatClick = { viewModel.startNewConversation() },
                     onNavigateToMonitor = onNavigateToMonitor,
                     onRenameClick = {
@@ -486,7 +474,6 @@ fun ChatScreen(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
                         .imePadding(),
                     contentAlignment = Alignment.BottomCenter
                 ) {
@@ -529,7 +516,7 @@ fun ChatScreen(
             },
             // FIX 1: contentWindowInsets = WindowInsets(0) prevents double-padding
             contentWindowInsets = WindowInsets(0),
-            containerColor = WA_BG,
+            containerColor = MaterialTheme.colorScheme.surface,
             modifier = modifier
         ) { paddingValues ->
             // Scaffold bottomBar already includes imePadding; padding(paddingValues) aligns content perfectly
@@ -641,7 +628,7 @@ fun ChatScreen(
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
-                        color = WA_SURFACE,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         shadowElevation = 6.dp
                     ) {
                         Row(
@@ -651,14 +638,14 @@ fun ChatScreen(
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Scroll to bottom",
-                                tint = WA_ACCENT,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (state.isStreaming) "⚡ Live Tokens ▾" else "Scroll to latest ▾",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = WA_ACCENT,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -672,21 +659,21 @@ fun ChatScreen(
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            containerColor = WA_SURFACE,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
             title = {
-                Text("Rename Conversation", color = WA_TEXT_PRIMARY, fontWeight = FontWeight.Bold)
+                Text("Rename Conversation", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
-                    label = { Text("Conversation Title", color = WA_TEXT_SECONDARY) },
+                    label = { Text("Conversation Title", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = WA_ACCENT,
-                        unfocusedBorderColor = WA_BORDER,
-                        focusedTextColor = WA_TEXT_PRIMARY,
-                        unfocusedTextColor = WA_TEXT_PRIMARY
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -700,12 +687,12 @@ fun ChatScreen(
                         showRenameDialog = false
                     }
                 ) {
-                    Text("Save", color = WA_ACCENT, fontWeight = FontWeight.Bold)
+                    Text("Save", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancel", color = WA_TEXT_SECONDARY)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -715,9 +702,9 @@ fun ChatScreen(
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            containerColor = WA_SURFACE,
-            title = { Text("Delete Conversation?", color = WA_TEXT_PRIMARY, fontWeight = FontWeight.Bold) },
-            text = { Text("This will permanently remove this conversation and its multi-agent telemetry from on-device storage.", color = WA_TEXT_SECONDARY) },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = { Text("Delete Conversation?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
+            text = { Text("This will permanently remove this conversation and its multi-agent telemetry from on-device storage.", color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -731,7 +718,7 @@ fun ChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirmDialog = false }) {
-                    Text("Cancel", color = WA_TEXT_SECONDARY)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -754,16 +741,14 @@ fun ChatScreen(
 // ─────────────────────────────────────────────────────────────────────────────
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WhatsAppTopBar(
+private fun ConversationTopBar(
     conversationTitle: String,
     activeModel: GGUFModel?,
-    modelStatus: ModelStatus? = null,
     gatewayHealth: com.agentx.core.network.GatewayHeartbeatMonitor.GatewayHealthState? = null,
     cloudConfig: CloudModelConfig? = null,
-    isImeVisible: Boolean = false,
+    inferenceMode: InferenceMode,
     onTitleClick: () -> Unit,
     onMenuClick: () -> Unit,
-    onModelBadgeClick: () -> Unit,
     onNewChatClick: () -> Unit = {},
     onNavigateToMonitor: () -> Unit,
     onRenameClick: () -> Unit,
@@ -772,14 +757,8 @@ private fun WhatsAppTopBar(
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    val isCustomGw = cloudConfig?.provider == CloudProvider.CUSTOM_GATEWAY
+    val isCustomGw = inferenceMode != InferenceMode.LOCAL_ONLY && cloudConfig?.provider == CloudProvider.CUSTOM_GATEWAY
     val gwStatus = gatewayHealth?.status
-    val statusDotColor = when {
-        isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTED -> WA_ACCENT
-        isCustomGw && (gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTING || gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.DEGRADED) -> Color(0xFFF59E0B)
-        isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.OFFLINE -> Color(0xFFEF4444)
-        else -> WA_ACCENT
-    }
     val statusLabel = when {
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTED -> {
             val lat = gatewayHealth?.latencyMs?.let { " • ${it}ms" } ?: ""
@@ -788,7 +767,9 @@ private fun WhatsAppTopBar(
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTING -> "Reconnecting..."
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.DEGRADED -> "High Latency • ${gatewayHealth?.latencyMs}ms"
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.OFFLINE -> "Offline (Local Mode)"
-        else -> activeModel?.name?.take(22) ?: "Online"
+        inferenceMode == InferenceMode.CLOUD_ONLY -> cloudConfig?.modelName ?: "Cloud model"
+        inferenceMode == InferenceMode.HYBRID_AUTO -> "Hybrid workspace"
+        else -> activeModel?.name ?: "Local workspace"
     }
 
     TopAppBar(
@@ -800,42 +781,20 @@ private fun WhatsAppTopBar(
                     .clickable { onTitleClick() }
             ) {
                 // Avatar circle
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(WA_ACCENT, Color(0xFF007A63)))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "X",
-                        fontWeight = FontWeight.Black,
-                        fontSize = 17.sp,
-                        color = Color.White
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = conversationTitle,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium,
-                        color = WA_TEXT_PRIMARY,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = statusLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = statusDotColor,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -846,7 +805,7 @@ private fun WhatsAppTopBar(
         },
         navigationIcon = {
             IconButton(onClick = onMenuClick) {
-                Icon(Icons.Default.Menu, contentDescription = "Menu", tint = WA_TEXT_PRIMARY)
+                Icon(Icons.Default.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurface)
             }
         },
         actions = {
@@ -855,78 +814,49 @@ private fun WhatsAppTopBar(
                 onClick = onNewChatClick,
                 modifier = Modifier.size(40.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = "New Conversation", tint = WA_ACCENT)
+                Icon(Icons.Default.Add, contentDescription = "New Conversation", tint = MaterialTheme.colorScheme.primary)
             }
 
             // Compact Model Pill Badge
-            val isLoadedPill = activeModel != null &&
-                (modelStatus?.state == ModelLifecycleState.LOADED || modelStatus?.state == ModelLifecycleState.GENERATING)
-            Surface(
-                onClick = onModelBadgeClick,
-                shape = RoundedCornerShape(10.dp),
-                color = WA_BORDER,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (isLoadedPill) WA_ACCENT else Color(0xFFFF9800))
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = activeModel?.name?.take(9) ?: "Ready",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = WA_TEXT_PRIMARY
-                    )
-                }
-            }
-
             Box {
                 IconButton(
                     onClick = { showMenu = true },
                     modifier = Modifier.size(40.dp)
                 ) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = WA_TEXT_PRIMARY)
+                    Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = MaterialTheme.colorScheme.onSurface)
                 }
                 DropdownMenu(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false },
-                    modifier = Modifier.background(WA_SURFACE)
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("New Conversation", color = WA_ACCENT) },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = WA_ACCENT) },
+                        text = { Text("New Conversation", color = MaterialTheme.colorScheme.primary) },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         onClick = {
                             showMenu = false
                             onNewChatClick()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Execution Monitor", color = WA_TEXT_PRIMARY) },
-                        leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, tint = WA_ACCENT) },
+                        text = { Text("Execution Monitor", color = MaterialTheme.colorScheme.onSurface) },
+                        leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         onClick = {
                             showMenu = false
                             onNavigateToMonitor()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Rename Conversation", color = WA_TEXT_PRIMARY) },
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = WA_ACCENT) },
+                        text = { Text("Rename Conversation", color = MaterialTheme.colorScheme.onSurface) },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         onClick = {
                             showMenu = false
                             onRenameClick()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Switch Model", color = WA_TEXT_PRIMARY) },
-                        leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = WA_ACCENT) },
+                        text = { Text("Switch Model", color = MaterialTheme.colorScheme.onSurface) },
+                        leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         onClick = {
                             showMenu = false
                             onSwitchModelClick()
@@ -944,50 +874,19 @@ private fun WhatsAppTopBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = WA_SURFACE
+            containerColor = MaterialTheme.colorScheme.surface
         )
     )
 }
 
 // Legacy alias kept for any external callers
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CyberTopAppBar(
-    conversationTitle: String,
-    activeModel: GGUFModel?,
-    modelStatus: ModelStatus? = null,
-    gatewayHealth: com.agentx.core.network.GatewayHeartbeatMonitor.GatewayHealthState? = null,
-    cloudConfig: CloudModelConfig? = null,
-    onTitleClick: () -> Unit,
-    onMenuClick: () -> Unit,
-    onModelBadgeClick: () -> Unit,
-    onNavigateToMonitor: () -> Unit,
-    onRenameClick: () -> Unit,
-    onSwitchModelClick: () -> Unit,
-    onClearMessagesClick: () -> Unit
-) = WhatsAppTopBar(
-    conversationTitle = conversationTitle,
-    activeModel = activeModel,
-    modelStatus = modelStatus,
-    gatewayHealth = gatewayHealth,
-    cloudConfig = cloudConfig,
-    isImeVisible = false,
-    onTitleClick = onTitleClick,
-    onMenuClick = onMenuClick,
-    onModelBadgeClick = onModelBadgeClick,
-    onNavigateToMonitor = onNavigateToMonitor,
-    onRenameClick = onRenameClick,
-    onSwitchModelClick = onSwitchModelClick,
-    onClearMessagesClick = onClearMessagesClick
-)
-
 // Live Metrics Streaming HUD
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun LiveMetricsHud(metrics: LiveInferenceMetrics) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = WA_SURFACE,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.padding(vertical = 4.dp, horizontal = 8.dp)
     ) {
         Row(
@@ -998,21 +897,21 @@ private fun LiveMetricsHud(metrics: LiveInferenceMetrics) {
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(WA_ACCENT)
+                    .background(MaterialTheme.colorScheme.primary)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 "⚡ ${String.format("%.1f", metrics.tokensPerSecond)} t/s • ${metrics.tokensGenerated} tokens • ${String.format("%.1f", metrics.elapsedSeconds)}s",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = WA_TEXT_PRIMARY
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (metrics.memoryUsageMb > 0) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     "• ${metrics.memoryUsageMb} MB",
                     style = MaterialTheme.typography.labelSmall,
-                    color = WA_ACCENT
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -1034,7 +933,7 @@ fun ActiveModelStatusBanner(
     val memoryMb = modelStatus.memoryUsageBytes / (1024 * 1024)
 
     Surface(
-        color = WA_SURFACE,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -1055,7 +954,7 @@ fun ActiveModelStatusBanner(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (isLoaded) WA_ACCENT else Color(0xFFFF9800))
+                        .background(if (isLoaded) MaterialTheme.colorScheme.primary else Color(0xFFFF9800))
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
@@ -1067,7 +966,7 @@ fun ActiveModelStatusBanner(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = WA_TEXT_PRIMARY
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (isLoaded) {
@@ -1076,7 +975,7 @@ fun ActiveModelStatusBanner(
                             "Ready for On-Demand Offline Inference"
                         },
                         fontSize = 10.sp,
-                        color = WA_TEXT_SECONDARY
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1094,14 +993,14 @@ fun ActiveModelStatusBanner(
                         onClick = onLoadClick,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text("Load", fontSize = 11.sp, color = WA_ACCENT, fontWeight = FontWeight.Bold)
+                        Text("Load", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Switch ▾",
                     style = MaterialTheme.typography.labelSmall,
-                    color = WA_ACCENT,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable { onSwitchModelClick() }
                 )
@@ -1133,55 +1032,80 @@ private fun EmptyChatPlaceholder(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "What are you working on?",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = WA_TEXT_PRIMARY
-        )
-        Surface(
-            onClick = onSwitchModelClick,
-            shape = RoundedCornerShape(24.dp),
-            color = colors.secondaryContainer
+        Box(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF252A54), Color(0xFF354886))))
         ) {
-            Text(
-                text = when (inferenceMode) {
-                    InferenceMode.LOCAL_ONLY -> activeModel?.name ?: "Choose a model"
-                    InferenceMode.CLOUD_ONLY -> "Cloud · ${cloudConfig.modelName}"
-                    InferenceMode.HYBRID_AUTO -> "Hybrid · ${cloudConfig.modelName}"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSecondaryContainer,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                val center = androidx.compose.ui.geometry.Offset(size.width * 1.06f, size.height * 0.15f)
+                for (ring in 1..7) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.14f),
+                        radius = size.minDimension * ring * 0.17f,
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                    )
+                }
+            }
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "What are you working on?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Surface(
+                    onClick = onSwitchModelClick,
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.24f)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Memory, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text(when (inferenceMode) {
+                            InferenceMode.LOCAL_ONLY -> activeModel?.name ?: "Choose a model"
+                            InferenceMode.CLOUD_ONLY -> "Cloud · ${cloudConfig.modelName}"
+                            InferenceMode.HYBRID_AUTO -> "Hybrid · ${cloudConfig.modelName}"
+                        }, color = Color.White, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(4.dp))
         val starters = listOf(
             "Think through a decision" to "Help me compare my options. Start by asking what decision I’m facing.",
             "Shape a first draft" to "Help me draft something. Ask who it’s for and what I want them to take away.",
             "Learn something new" to "Teach me a topic through examples. Ask what I want to learn and what I already know."
         )
-        starters.forEach { (title, prompt) ->
-            Surface(
-                onClick = { onQuickPrompt(prompt) },
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surfaceVariant
-            ) {
+        val icons = listOf(Icons.Default.Psychology, Icons.Default.Edit, Icons.Default.AutoAwesome)
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                .background(colors.surfaceVariant)
+        ) {
+            starters.forEachIndexed { index, (title, prompt) ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().clickable { onQuickPrompt(prompt) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(title, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
-                        tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(icons[index], contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Text(title, modifier = Modifier.weight(1f), color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                }
+                if (index < starters.lastIndex) {
+                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(start = 48.dp), color = colors.outlineVariant)
                 }
             }
         }
         if (isMultimodalCapable) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onPickImage) { Text("Add a photo", color = WA_TEXT_PRIMARY) }
-                TextButton(onClick = onCaptureCamera) { Text("Use camera", color = WA_TEXT_PRIMARY) }
+                TextButton(onClick = onPickImage) { Text("Add a photo", color = MaterialTheme.colorScheme.onSurface) }
+                TextButton(onClick = onCaptureCamera) { Text("Use camera", color = MaterialTheme.colorScheme.onSurface) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1231,7 +1155,7 @@ fun ChatMessageItem(
             if (imgBitmap != null) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = WA_BOT_BUBBLE,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth(if (isUser) 0.85f else 0.90f)
                         .padding(bottom = 4.dp)
@@ -1253,7 +1177,7 @@ fun ChatMessageItem(
                             Icon(
                                 Icons.Default.Image,
                                 contentDescription = null,
-                                tint = WA_ACCENT,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1261,7 +1185,7 @@ fun ChatMessageItem(
                                 "Multimodal Vision Input",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = WA_ACCENT
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -1277,7 +1201,7 @@ fun ChatMessageItem(
                 bottomStart = 18.dp,
                 bottomEnd = 18.dp
             ),
-            color = if (isUser) WA_USER_BUBBLE else Color.Transparent,
+            color = if (isUser) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
             modifier = Modifier.fillMaxWidth(if (isUser) 0.85f else 1f)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -1285,14 +1209,14 @@ fun ChatMessageItem(
                 if (isUser) {
                     Text(
                         text = message.content,
-                        color = WA_TEXT_PRIMARY,
+                        color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyMedium,
                         lineHeight = 22.sp
                     )
                 } else {
                     MarkdownText(
                         markdown = message.content,
-                        textColor = WA_TEXT_PRIMARY
+                        textColor = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -1318,7 +1242,7 @@ fun ChatMessageItem(
                                     text = statsText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 10.sp,
-                                    color = WA_TIMESTAMP.copy(alpha = 0.8f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
@@ -1338,7 +1262,7 @@ fun ChatMessageItem(
                                 Icon(
                                     imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                     contentDescription = "Copy text",
-                                    tint = if (isCopied) WA_ACCENT else WA_TIMESTAMP.copy(alpha = 0.7f),
+                                    tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -1353,7 +1277,7 @@ fun ChatMessageItem(
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
                                         contentDescription = "Regenerate",
-                                        tint = WA_TIMESTAMP.copy(alpha = 0.7f),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
@@ -1368,7 +1292,7 @@ fun ChatMessageItem(
                                 Icon(
                                     imageVector = Icons.Default.Delete,
                                     contentDescription = "Delete",
-                                    tint = WA_TIMESTAMP.copy(alpha = 0.5f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -1393,7 +1317,7 @@ fun ChatMessageItem(
                                 Icon(
                                     imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                     contentDescription = "Copy text",
-                                    tint = if (isCopied) WA_ACCENT else WA_TIMESTAMP.copy(alpha = 0.6f),
+                                    tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.size(11.dp)
                                 )
                             }
@@ -1404,7 +1328,7 @@ fun ChatMessageItem(
                             text = timestamp,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
-                            color = WA_TIMESTAMP
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         // Double-tick for user messages
@@ -1413,7 +1337,7 @@ fun ChatMessageItem(
                             Text(
                                 text = "✓✓",
                                 fontSize = 10.sp,
-                                color = WA_ACCENT,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1442,7 +1366,7 @@ fun StreamingIndicator(agentName: String) {
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = WA_BOT_BUBBLE.copy(alpha = alpha),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha),
         modifier = Modifier.padding(vertical = 8.dp)
     ) {
         Row(
@@ -1452,14 +1376,14 @@ fun StreamingIndicator(agentName: String) {
             CircularProgressIndicator(
                 modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp,
-                color = WA_ACCENT
+                color = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = "$agentName is generating response...",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = WA_TEXT_SECONDARY
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -1487,12 +1411,12 @@ fun ChatInputBar(
     val context = LocalContext.current
 
     Surface(
-        color = WA_BG,
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Subtle separator line
-            HorizontalDivider(color = WA_BORDER, thickness = 0.5.dp)
+
 
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
 
@@ -1506,7 +1430,7 @@ fun ChatInputBar(
                         val bitmap = rememberImageBitmapFromPath(attachedImagePath)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = WA_SURFACE,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
@@ -1528,23 +1452,23 @@ fun ChatInputBar(
                                     Icon(
                                         Icons.Default.Image,
                                         contentDescription = null,
-                                        tint = WA_ACCENT,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Multimodal Vision Input",
+                                        text = "Attached image",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = WA_ACCENT
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
                                         text = File(attachedImagePath).name,
                                         style = MaterialTheme.typography.bodySmall,
                                         fontSize = 11.sp,
-                                        color = WA_TEXT_SECONDARY,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1579,29 +1503,29 @@ fun ChatInputBar(
                     // Pill text field container
                     Surface(
                         shape = RoundedCornerShape(28.dp),
-                        color = WA_INPUT_BG,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.weight(1f)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Attachment icon (paperclip) on left — always visible
                             Box {
                                 IconButton(
                                     onClick = {
-                                        if (isMultimodalCapable) showAttachmentMenu = true
+                                        if (isMultimodalCapable) showAttachmentMenu = true else onShowModelSwitcher()
                                     },
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (attachedImagePath != null) Icons.Default.Image else Icons.Default.AttachFile,
-                                        contentDescription = "Attach media",
-                                        tint = if (attachedImagePath != null) WA_ACCENT
-                                               else if (isMultimodalCapable) WA_TEXT_SECONDARY
-                                               else WA_TEXT_SECONDARY.copy(alpha = 0.4f),
+                                        contentDescription = if (isMultimodalCapable) "Attach media" else "Choose a vision model",
+                                        tint = if (attachedImagePath != null) MaterialTheme.colorScheme.primary
+                                               else if (isMultimodalCapable) MaterialTheme.colorScheme.onSurfaceVariant
+                                               else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -1609,19 +1533,19 @@ fun ChatInputBar(
                                     DropdownMenu(
                                         expanded = showAttachmentMenu,
                                         onDismissRequest = { showAttachmentMenu = false },
-                                        modifier = Modifier.background(WA_SURFACE)
+                                        modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("Photo Library / Gallery", color = WA_TEXT_PRIMARY) },
-                                            leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = WA_ACCENT) },
+                                            text = { Text("Photo Library / Gallery", color = MaterialTheme.colorScheme.onSurface) },
+                                            leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                             onClick = {
                                                 showAttachmentMenu = false
                                                 onPickGallery()
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Take Camera Photo", color = WA_TEXT_PRIMARY) },
-                                            leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = WA_ACCENT) },
+                                            text = { Text("Take Camera Photo", color = MaterialTheme.colorScheme.onSurface) },
+                                            leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                             onClick = {
                                                 showAttachmentMenu = false
                                                 onCaptureCamera()
@@ -1642,7 +1566,7 @@ fun ChatInputBar(
                                             isMultimodalCapable -> "Message or add a photo"
                                             else -> "Message AgentX"
                                         },
-                                        color = WA_TEXT_SECONDARY,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 14.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1656,9 +1580,9 @@ fun ChatInputBar(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = Color.Transparent,
                                     unfocusedBorderColor = Color.Transparent,
-                                    focusedTextColor = WA_TEXT_PRIMARY,
-                                    unfocusedTextColor = WA_TEXT_PRIMARY,
-                                    cursorColor = WA_ACCENT
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = MaterialTheme.colorScheme.primary
                                 )
                             )
                         }
@@ -1666,7 +1590,7 @@ fun ChatInputBar(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Circular send/stop button (WA_ACCENT green, 48dp)
+                    // Circular send/stop button (MaterialTheme.colorScheme.primary green, 48dp)
                     val canSend = text.isNotBlank() || (isMultimodalCapable && attachedImagePath != null)
 
                     if (isStreaming) {
@@ -1703,46 +1627,18 @@ fun ChatInputBar(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (canSend) WA_ACCENT else WA_BORDER)
+                                .background(if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
                                 contentDescription = "Send",
-                                tint = if (canSend) Color.White else WA_TEXT_SECONDARY,
+                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                 }
 
-                // FIX 6: Vision model info chip — only when not multimodal capable
-                if (!isMultimodalCapable) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        onClick = onShowModelSwitcher,
-                        shape = RoundedCornerShape(12.dp),
-                        color = WA_SURFACE,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "💡 Load a vision model for image analysis",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = WA_TEXT_SECONDARY,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = WA_ACCENT,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
             }
         }
     }
