@@ -67,7 +67,7 @@ fun AgentXMedicalNavGraph(
         bottomBar = {
             if (isBottomBarVisible) {
                 NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp
                 ) {
                     Screen.bottomNavItems.forEach { screen ->
@@ -81,7 +81,7 @@ fun AgentXMedicalNavGraph(
                             colors = NavigationBarItemDefaults.colors(
                                 indicatorColor = MaterialTheme.colorScheme.primary,
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
                             ),
                             selected = currentRoute == screen.route,
                             onClick = {
