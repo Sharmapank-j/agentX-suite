@@ -20,7 +20,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..60}; do
-            if gh run download 46799569230 --name agentx-suite-release-apks --dir apks; then
+            if gh run download 46857265602 --name agentx-suite-release-apks --dir apks; then
               exit 0
             fi
             sleep 15
