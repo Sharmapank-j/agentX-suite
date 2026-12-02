@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -561,7 +563,6 @@ fun ChatScreen(
                     if (state.messages.isEmpty()) {
                         EmptyChatPlaceholder(
                             activeModel = state.activeModel,
-                            modelStatus = state.modelStatus,
                             inferenceMode = state.inferenceMode,
                             cloudConfig = state.cloudConfig,
                             isMultimodalCapable = state.isMultimodalCapable,
@@ -585,27 +586,6 @@ fun ChatScreen(
                                 )
                         )
                     } else {
-                        // "Today" date separator header
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = WA_SURFACE.copy(alpha = 0.85f)
-                            ) {
-                                Text(
-                                    text = "Today",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = WA_TEXT_SECONDARY,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        // FIX 4: Smart vertical spacing between messages
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
@@ -1136,7 +1116,6 @@ fun ActiveModelStatusBanner(
 @Composable
 private fun EmptyChatPlaceholder(
     activeModel: GGUFModel?,
-    modelStatus: ModelStatus,
     inferenceMode: InferenceMode = InferenceMode.LOCAL_ONLY,
     cloudConfig: CloudModelConfig = CloudModelConfig(),
     isMultimodalCapable: Boolean = false,
@@ -1146,146 +1125,66 @@ private fun EmptyChatPlaceholder(
     onQuickPrompt: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val auraAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "auraAlpha"
-    )
-
+    val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Spacer(modifier = Modifier.height(24.dp))
-        // Glowing Hero Orbital Emblem
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(96.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                WA_ACCENT.copy(alpha = auraAlpha),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(WA_ACCENT, Color(0xFF007A63)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.Psychology,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
-            "AgentX Intelligence",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.ExtraBold,
+            text = "What are you working on?",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
             color = WA_TEXT_PRIMARY
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            "What can I help you explore today?",
-            style = MaterialTheme.typography.bodyLarge,
-            color = WA_TEXT_SECONDARY
-        )
-
-        // Capability pill
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = if (isMultimodalCapable) WA_ACCENT.copy(alpha = 0.12f) else WA_BORDER,
-            modifier = Modifier.padding(top = 12.dp)
+            onClick = onSwitchModelClick,
+            shape = RoundedCornerShape(24.dp),
+            color = colors.secondaryContainer
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (isMultimodalCapable) WA_ACCENT else WA_TEXT_SECONDARY)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isMultimodalCapable) "👁️ Multimodal Vision Active • Image reasoning ready" else "💬 Text Reasoning Active • Fast local intelligence",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isMultimodalCapable) WA_ACCENT else WA_TEXT_SECONDARY,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            Text(
+                text = when (inferenceMode) {
+                    InferenceMode.LOCAL_ONLY -> activeModel?.name ?: "Choose a model"
+                    InferenceMode.CLOUD_ONLY -> "Cloud · ${cloudConfig.modelName}"
+                    InferenceMode.HYBRID_AUTO -> "Hybrid · ${cloudConfig.modelName}"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
         }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Quick Prompt Suggestions
-        Column(
-            modifier = Modifier.fillMaxWidth(0.92f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val quickSuggestions = if (isMultimodalCapable) {
-                listOf(
-                    "💡 Brainstorm creative ideas" to "Brainstorm 5 innovative and high-impact ideas for my project.",
-                    "💻 Write & analyze code" to "Write a clean, performant, and production-ready solution with clear explanations.",
-                    "🖼️ Multimodal visual analysis" to "Analyze this image and explain the concepts and details in depth.",
-                    "🔍 Deep reasoning & exploration" to "Walk me step-by-step through the core principles and architecture of this topic."
-                )
-            } else {
-                listOf(
-                    "💡 Brainstorm creative ideas" to "Brainstorm 5 innovative and high-impact ideas for my project.",
-                    "💻 Write & analyze code" to "Write a clean, performant, and production-ready solution with clear explanations.",
-                    "📊 Analyze documents & insights" to "Analyze the key insights, findings, and actionable takeaways from this data.",
-                    "🔍 Deep reasoning & exploration" to "Walk me step-by-step through the core principles and architecture of this topic."
-                )
-            }
-            quickSuggestions.forEach { (label, prompt) ->
-                Surface(
-                    onClick = { onQuickPrompt(prompt) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = WA_SURFACE
+        Spacer(Modifier.height(4.dp))
+        val starters = listOf(
+            "Think through a decision" to "Help me compare my options. Start by asking what decision I’m facing.",
+            "Shape a first draft" to "Help me draft something. Ask who it’s for and what I want them to take away.",
+            "Learn something new" to "Teach me a topic through examples. Ask what I want to learn and what I already know."
+        )
+        starters.forEach { (title, prompt) ->
+            Surface(
+                onClick = { onQuickPrompt(prompt) },
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = WA_TEXT_PRIMARY,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = WA_ACCENT.copy(alpha = 0.8f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    Text(title, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
+                        tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
-        Spacer(modifier = Modifier.height(24.dp))
+        if (isMultimodalCapable) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onPickImage) { Text("Add a photo", color = WA_TEXT_PRIMARY) }
+                TextButton(onClick = onCaptureCamera) { Text("Use camera", color = WA_TEXT_PRIMARY) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -1378,8 +1277,8 @@ fun ChatMessageItem(
                 bottomStart = 18.dp,
                 bottomEnd = 18.dp
             ),
-            color = if (isUser) WA_USER_BUBBLE else WA_BOT_BUBBLE,
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.85f else 0.92f)
+            color = if (isUser) WA_USER_BUBBLE else Color.Transparent,
+            modifier = Modifier.fillMaxWidth(if (isUser) 0.85f else 1f)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 // Message content
@@ -1740,8 +1639,8 @@ fun ChatInputBar(
                                     Text(
                                         text = when {
                                             attachedImagePath != null -> "Ask about this image..."
-                                            isMultimodalCapable -> "Ask AgentX with text or image..."
-                                            else -> "Ask AgentX anything..."
+                                            isMultimodalCapable -> "Message or add a photo"
+                                            else -> "Message AgentX"
                                         },
                                         color = WA_TEXT_SECONDARY,
                                         fontSize = 14.sp,
