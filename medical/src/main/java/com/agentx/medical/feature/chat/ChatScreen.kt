@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -501,7 +503,7 @@ fun ChatScreen(
                     if (state.messages.isEmpty()) {
                         EmptyMedicalChatPlaceholder(
                             activeModel = state.activeModel,
-                            modelStatus = state.modelStatus,
+                            onSwitchModelClick = { showModelSwitcherSheet = true },
                             currentStyle = state.currentResponseStyle,
                             currentDepth = state.currentAnswerDepth,
                             onQuickPrompt = { prompt -> viewModel.onInputTextChanged(prompt) },
@@ -901,12 +903,9 @@ fun ChatMessageItem(
                 bottomStart = 20.dp,
                 bottomEnd = if (isUser) 4.dp else 20.dp
             ),
-            color = if (isUser) Color(0xFF063342) else Color(0xFF041924),
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (isUser) ClinicalTealBright.copy(alpha = 0.45f) else MedicalSurfaceBorder
-            ),
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 0.94f)
+            color = if (isUser) Color(0xFF063342) else Color.Transparent,
+            border = if (isUser) androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder) else null,
+            modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 1f)
         ) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (isUser) {
@@ -1259,7 +1258,7 @@ fun ChatInputBar(
                 OutlinedTextField(
                     value = text,
                     onValueChange = onTextChanged,
-                    placeholder = { Text("Consult with AgentX Medical...", color = ClinicalTextMuted, fontSize = 14.sp) },
+                    placeholder = { Text("Message AgentX Medical", color = ClinicalTextMuted, fontSize = 14.sp) },
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 4.dp),
@@ -1478,180 +1477,66 @@ fun ChatInputBar(
 @Composable
 private fun EmptyMedicalChatPlaceholder(
     activeModel: com.agentx.medical.domain.models.GGUFModel?,
-    modelStatus: com.agentx.medical.core.inference.ModelStatus,
+    onSwitchModelClick: () -> Unit,
     currentStyle: ResponseStyle = ResponseStyle.DEFAULT,
     currentDepth: AnswerDepth = AnswerDepth.DEFAULT,
     onQuickPrompt: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "medicalPulse")
-    val auraAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.2f,
-        targetValue = 0.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "medAuraAlpha"
-    )
-
+    val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Glowing Hero Orbital Caduceus
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                ClinicalTealBright.copy(alpha = auraAlpha),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(ClinicalTealBright, BioEmerald))),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "⚕",
-                    fontSize = 32.sp,
-                    color = MedicalVoid,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
-            "AgentX Medical",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.ExtraBold,
+            text = "What would you like to review?",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
             color = ClinicalTextPrimary
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            "Evidence-Based Clinical Decision Support",
-            style = MaterialTheme.typography.bodyMedium,
-            color = ClinicalTextSecondary
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Medimind Status Badge
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = Color(0xFF042F2E),
-            border = androidx.compose.foundation.BorderStroke(1.dp, ClinicalTealBright.copy(alpha = 0.4f))
+            onClick = onSwitchModelClick,
+            shape = RoundedCornerShape(24.dp),
+            color = colors.secondaryContainer
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (modelStatus.state == ModelLifecycleState.LOADED) BioEmerald else ClinicalAlert)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "MediMind v2 • Q5_K_M • ${if (modelStatus.state == ModelLifecycleState.LOADED) "Engine Loaded" else "Ready"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = ClinicalTealBright,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Active Preference Badges
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MedicalSurfaceElevated,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder)
-            ) {
-                Text(
-                    "🎓 ${currentStyle.title}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ClinicalTextSecondary,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MedicalSurfaceElevated,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder)
-            ) {
-                Text(
-                    "📊 ${currentDepth.title} (${currentDepth.tokenBudget}t)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = BioEmerald,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // Open Spacious Clinical Suggestion Cards (Core Clinical Benchmarks)
-        Column(
-            modifier = Modifier.fillMaxWidth(0.94f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val suggestions = listOf(
-                "🫁 Acute COPD Exacerbation Management" to "Detail the comprehensive stepped management of acute exacerbation of COPD with respiratory acidosis, including oxygen titration, bronchodilators, systemic steroids, antibiotics, and indications for non-invasive ventilation (NIV).",
-                "🩸 Diabetic Ketoacidosis (DKA) Protocol" to "Provide the acute resuscitation protocol for adult diabetic ketoacidosis (DKA): fluid resuscitation regimen, fixed-rate IV insulin infusion titration, potassium replacement thresholds, and criteria for resolution.",
-                "🩺 Acute Kidney Injury (AKI) Workup & Staging" to "Outline the KDIGO staging criteria, diagnostic workup, and acute management of Acute Kidney Injury with hyperkalemia.",
-                "👶 Postpartum Haemorrhage (PPH) Algorithm" to "Detail the emergency resuscitation and 4T stepwise pharmacological (oxytocin, ergometrine, carboprost, misoprostol) and mechanical management of primary postpartum haemorrhage.",
-                "🔪 Acute Appendicitis Clinical Workup" to "Explain the Alvarado scoring system, differential diagnosis by age/sex, and surgical workup for suspected acute appendicitis.",
-                "💊 ACE Inhibitors: Mechanisms & Adverse Effects" to "Explain the mechanism of action, hemodynamic renal effects, clinical indications, adverse effects (dry cough, angioedema), and contraindications of ACE inhibitors."
+            Text(
+                text = activeModel?.name ?: "Choose a model",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
-            suggestions.forEach { (label, prompt) ->
-                Surface(
-                    onClick = { onQuickPrompt(prompt) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MedicalSurfaceElevated,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder)
+        }
+        Text(
+            text = "${currentStyle.title} · ${currentDepth.title}",
+            color = ClinicalTextSecondary,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(4.dp))
+        val starters = listOf(
+            "Quiz me on a topic" to "Give me a clinical study question. Ask which specialty and difficulty I prefer first.",
+            "Build a differential" to "Help me practice a differential diagnosis using a fictional case. Let me reason through it before revealing the answer.",
+            "Explain a mechanism" to "Help me understand a disease mechanism. Ask which condition I want to study."
+        )
+        starters.forEach { (title, prompt) ->
+            Surface(
+                onClick = { onQuickPrompt(prompt) },
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ClinicalTextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = ClinicalTealBright.copy(alpha = 0.7f),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                    Text(title, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
+                        tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
