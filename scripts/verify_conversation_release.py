@@ -31,12 +31,21 @@ def node(xml, label):
 
 
 def tap(xml, label):
-    target = node(xml, label)
-    if target is None:
-        return False
-    left, top, right, bottom = map(int, re.findall(r"\d+", target.get("bounds")))
-    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
-    return True
+    root = ET.fromstring(xml)
+    parents = {child: parent for parent in root.iter() for child in parent}
+    for target in root.iter("node"):
+        if label not in (target.get("text"), target.get("content-desc")):
+            continue
+        control = target
+        while control is not None and control.get("clickable") != "true":
+            control = parents.get(control)
+        if control is None or control.get("enabled") != "true":
+            continue
+        left, top, right, bottom = map(int, re.findall(r"\d+", control.get("bounds")))
+        if right > left and bottom > top:
+            adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            return True
+    return False
 
 
 def capture(pkg, step):
@@ -76,6 +85,12 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
         results[pkg]["median_ms"] = statistics.median(samples)
         xml = capture(pkg, "home")
         if module != "admin":
+            if module == "medical":
+                verify("response_options_open", tap(xml, "Response options"))
+                options = capture(pkg, "response-options")
+                verify("response_preferences_available", "Style ·" in options and "Depth ·" in options)
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                xml = ui()
             starter = "Think through a decision" if module == "app" else "Quiz me on a topic"
             verify("starter_visible", tap(xml, starter))
             xml = capture(pkg, "draft")
@@ -117,6 +132,11 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
                     except OSError:
                         time.sleep(0.4)
                 verify("local_health_endpoint", healthy)
+                screen = capture(pkg, "running")
+                verify("details_control", tap(screen, "Connection details"))
+                details = capture(pkg, "details")
+                verify("details_sheet", "CPU Cores Active" in details or "Global" in details or "Tunnel" in details)
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
                 stop_screen = ui()
                 started = time.monotonic()
                 verify("stop_control", tap(stop_screen, "Stop"))
