@@ -117,8 +117,10 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
                     except OSError:
                         time.sleep(0.4)
                 verify("local_health_endpoint", healthy)
-                verify("stop_control", tap(ui(), "Stop"))
-                for attempt in range(15):
+                stop_screen = ui()
+                started = time.monotonic()
+                verify("stop_control", tap(stop_screen, "Stop"))
+                while time.monotonic() - started < 20:
                     try:
                         urllib.request.urlopen(url, timeout=1).close()
                         time.sleep(0.3)
@@ -126,6 +128,9 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
                         break
                 else:
                     verify("stopped_endpoint_closed", False)
+                results[pkg]["stop_observation_ms"] = round((time.monotonic() - started) * 1000)
+                after_stop = capture(pkg, "after-stop")
+                verify("stop_restores_start_control", node(after_stop, "Start") is not None)
                 if "stopped_endpoint_closed" not in results[pkg]:
                     verify("stopped_endpoint_closed", healthy)
             finally:
