@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -39,9 +40,6 @@ import com.agentx.admin.ui.theme.ServerSurface
 import com.agentx.admin.ui.theme.ServerTextPrimary
 import com.agentx.admin.ui.theme.ServerTextSecondary
 import com.agentx.admin.ui.theme.ServerVoid
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -529,7 +527,7 @@ fun AdminDashboardScreen(
                                 text = title,
                                 color = if (state.selectedTab == index) MatrixGreenBright else ServerTextSecondary,
                                 fontWeight = if (state.selectedTab == index) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(vertical = 12.dp)
+                                maxLines = 1
                             )
                         }
                     )
@@ -537,12 +535,15 @@ fun AdminDashboardScreen(
             }
 
             // Tab Content
-            Box(
+            Crossfade(
+                targetState = state.selectedTab,
+                animationSpec = tween(160),
+                label = "Dashboard tab",
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-                when (state.selectedTab) {
+            ) { tab ->
+                when (tab) {
                     0 -> LocalModelsTab(
                         state = state,
                         onServingModeChange = { viewModel.setServingMode(it) },
