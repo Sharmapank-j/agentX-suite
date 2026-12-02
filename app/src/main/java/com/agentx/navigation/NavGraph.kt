@@ -1,5 +1,12 @@
 package com.agentx.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -59,15 +66,23 @@ fun AgentXNavGraph(
     Scaffold(
         bottomBar = {
             if (isBottomBarVisible) {
-                NavigationBar {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 0.dp
+                ) {
                     Screen.bottomNavItems.forEach { screen ->
                         NavigationBarItem(
                             icon = {
                                 screen.icon?.let {
-                                    Icon(imageVector = it, contentDescription = screen.title)
+                                    Icon(imageVector = it, contentDescription = null)
                                 }
                             },
                             label = { Text(screen.title) },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primary,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary
+                            ),
                             selected = currentRoute == screen.route,
                             onClick = {
                                 navController.navigate(screen.route) {
@@ -88,7 +103,13 @@ fun AgentXNavGraph(
         NavHost(
             navController = navController,
             startDestination = Screen.Chat.route,
-            modifier = Modifier.padding(paddingValues)
+            modifier = Modifier.padding(paddingValues),
+            enterTransition = {
+                fadeIn(tween(180)) + slideInVertically(tween(180)) { height -> height / 40 }
+            },
+            exitTransition = { fadeOut(tween(100)) },
+            popEnterTransition = { fadeIn(tween(150)) },
+            popExitTransition = { fadeOut(tween(100)) }
         ) {
             // 1. Chat
             composable(Screen.Chat.route) {
