@@ -107,7 +107,8 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
             for title in tabs:
                 for attempt in range(5):
                     xml = ui()
-                    if tap(xml, title):
+                    selected = any(n.get("selected") == "true" and node(ET.tostring(n, encoding="unicode"), title) is not None for n in ET.fromstring(xml).iter("node"))
+                    if selected or tap(xml, title):
                         break
                     anchors = [node(xml, label) for label in tabs]
                     anchor = next((item for item in anchors if item is not None), None)
@@ -135,7 +136,7 @@ for pkg, module in (("com.agentx", "app"), ("com.agentx.medical", "medical"), ("
                 screen = capture(pkg, "running")
                 verify("details_control", tap(screen, "Connection details"))
                 details = capture(pkg, "details")
-                verify("details_sheet", "CPU Cores Active" in details or "Global" in details or "Tunnel" in details)
+                verify("details_sheet", node(details, "PUBLIC WAN ROUTE") is not None and node(details, "Connection details") is not None)
                 adb("shell", "input", "keyevent", "KEYCODE_BACK")
                 stop_screen = ui()
                 started = time.monotonic()
