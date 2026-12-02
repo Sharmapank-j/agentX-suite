@@ -94,16 +94,7 @@ import androidx.compose.ui.graphics.Color
 import com.agentx.medical.ui.theme.BioEmerald
 import com.agentx.medical.ui.theme.ClinicalAlert
 import com.agentx.medical.ui.theme.ClinicalTeal
-import com.agentx.medical.ui.theme.ClinicalTealBright
-import com.agentx.medical.ui.theme.ClinicalTextMuted
-import com.agentx.medical.ui.theme.ClinicalTextPrimary
-import com.agentx.medical.ui.theme.ClinicalTextSecondary
 import com.agentx.medical.ui.theme.CyanCaduceus
-import com.agentx.medical.ui.theme.MedicalSurface
-import com.agentx.medical.ui.theme.MedicalSurfaceBorder
-import com.agentx.medical.ui.theme.MedicalSurfaceElevated
-import com.agentx.medical.ui.theme.MedicalSurfaceGlass
-import com.agentx.medical.ui.theme.MedicalVoid
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -273,42 +264,17 @@ fun ChatScreen(
                                     showRenameDialog = true
                                 }
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "⚕",
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = state.currentConversation?.title ?: "New Consult",
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = "Rename",
-                                    tint = MaterialTheme.colorScheme.outline,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
                             Text(
-                                text = "Clinical Assistant • Online",
+                                text = state.currentConversation?.title ?: "New consult",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = state.activeModel?.name ?: "Clinical workspace",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -325,35 +291,7 @@ fun ChatScreen(
                             onClick = { viewModel.startNewConversation() },
                             modifier = Modifier.size(40.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "New Consultation", tint = ClinicalTealBright)
-                        }
-
-                        // Model Pill Badge
-                        val isLoadedPill = state.activeModel != null && (state.modelStatus.state == ModelLifecycleState.LOADED || state.modelStatus.state == ModelLifecycleState.GENERATING)
-                        Surface(
-                            onClick = { showModelSwitcherSheet = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isLoadedPill) Color(0xFF10B981) else Color(0xFFFF9800))
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = state.activeModel?.name?.take(9) ?: "MediMind",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Icon(Icons.Default.Add, contentDescription = "New Consultation", tint = MaterialTheme.colorScheme.primary)
                         }
 
                         Box {
@@ -368,8 +306,8 @@ fun ChatScreen(
                                 onDismissRequest = { showTopMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("New Consult", color = ClinicalTealBright) },
-                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = ClinicalTealBright) },
+                                    text = { Text("New Consult", color = MaterialTheme.colorScheme.primary) },
+                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                     onClick = {
                                         showTopMenu = false
                                         viewModel.startNewConversation()
@@ -412,7 +350,7 @@ fun ChatScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MedicalSurface
+                        containerColor = MaterialTheme.colorScheme.surface
                     )
                 )
             },
@@ -420,7 +358,6 @@ fun ChatScreen(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
                         .imePadding(),
                     contentAlignment = Alignment.BottomCenter
                 ) {
@@ -431,8 +368,8 @@ fun ChatScreen(
                         if (state.liveMetrics.isLive || (state.isStreaming && state.liveMetrics.tokensGenerated > 0)) {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MedicalSurfaceElevated,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
                                     .padding(vertical = 4.dp)
@@ -452,14 +389,14 @@ fun ChatScreen(
                                         "⚡ ${String.format("%.1f", state.liveMetrics.tokensPerSecond)} t/s • ${state.liveMetrics.tokensGenerated} tokens • ${String.format("%.1f", state.liveMetrics.elapsedSeconds)}s",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = ClinicalTextPrimary
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (state.liveMetrics.memoryUsageMb > 0) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             "• ${state.liveMetrics.memoryUsageMb} MB",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = ClinicalTealBright
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -480,7 +417,7 @@ fun ChatScreen(
                 }
             },
             contentWindowInsets = WindowInsets(0),
-            containerColor = MedicalVoid,
+            containerColor = MaterialTheme.colorScheme.surface,
             modifier = modifier
         ) { paddingValues ->
             BoxWithConstraints(
@@ -504,8 +441,6 @@ fun ChatScreen(
                         EmptyMedicalChatPlaceholder(
                             activeModel = state.activeModel,
                             onSwitchModelClick = { showModelSwitcherSheet = true },
-                            currentStyle = state.currentResponseStyle,
-                            currentDepth = state.currentAnswerDepth,
                             onQuickPrompt = { prompt -> viewModel.onInputTextChanged(prompt) },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -557,8 +492,8 @@ fun ChatScreen(
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
-                        color = MedicalSurfaceElevated,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ClinicalTealBright.copy(alpha = 0.6f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
                         shadowElevation = 6.dp
                     ) {
                         Row(
@@ -568,14 +503,14 @@ fun ChatScreen(
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Scroll to bottom",
-                                tint = ClinicalTealBright,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (state.isStreaming) "⚕️ Streaming Insights ▾" else "Scroll to latest ▾",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ClinicalTealBright,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -849,45 +784,45 @@ fun ChatMessageItem(
                     text = "Clinician",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTealBright
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(ClinicalTealBright)
+                        .background(MaterialTheme.colorScheme.primary)
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .size(18.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(ClinicalTealBright, BioEmerald))),
+                        .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, BioEmerald))),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("⚕", fontSize = 11.sp, color = MedicalVoid, fontWeight = FontWeight.Bold)
+                    Text("⚕", fontSize = 11.sp, color = MaterialTheme.colorScheme.surface, fontWeight = FontWeight.Bold)
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "AgentX Medical",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTealBright
+                    color = MaterialTheme.colorScheme.primary
                 )
                 if (message.tokenCount > 0) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF042F2E),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ClinicalTealBright.copy(alpha = 0.3f))
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                     ) {
                         Text(
                             text = "⚡ ${message.tokenCount} tokens",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClinicalTealBright,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -903,15 +838,15 @@ fun ChatMessageItem(
                 bottomStart = 20.dp,
                 bottomEnd = if (isUser) 4.dp else 20.dp
             ),
-            color = if (isUser) Color(0xFF063342) else Color.Transparent,
-            border = if (isUser) androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder) else null,
+            color = if (isUser) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+            border = if (isUser) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
             modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 1f)
         ) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (isUser) {
                     Text(
                         text = message.content,
-                        color = ClinicalTextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyMedium,
                         lineHeight = 23.sp
                     )
@@ -948,7 +883,7 @@ fun ChatMessageItem(
                         if (mainContent.isNotBlank()) {
                             MarkdownText(
                                 markdown = mainContent,
-                                textColor = ClinicalTextPrimary
+                                textColor = MaterialTheme.colorScheme.onSurface
                             )
                         } else if (message.status == MessageStatus.STREAMING && rawContent.contains("</think>")) {
                             StreamingIndicator("MediMind")
@@ -976,7 +911,7 @@ fun ChatMessageItem(
                                 Icon(
                                     imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                     contentDescription = "Copy text",
-                                    tint = if (isCopied) BioEmerald else ClinicalTextMuted,
+                                    tint = if (isCopied) BioEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -989,7 +924,7 @@ fun ChatMessageItem(
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
                                         contentDescription = "Regenerate",
-                                        tint = ClinicalTextMuted,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
@@ -1002,7 +937,7 @@ fun ChatMessageItem(
                                 Icon(
                                     imageVector = Icons.Default.Delete,
                                     contentDescription = "Delete",
-                                    tint = ClinicalTextMuted.copy(alpha = 0.6f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -1018,7 +953,7 @@ fun ChatMessageItem(
                             Icon(
                                 imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                 contentDescription = "Copy text",
-                                tint = if (isCopied) BioEmerald else ClinicalTextMuted.copy(alpha = 0.6f),
+                                tint = if (isCopied) BioEmerald else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(11.dp)
                             )
                         }
@@ -1053,7 +988,7 @@ fun ClinicalReasoningCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color(0xFF021722),
-        border = androidx.compose.foundation.BorderStroke(1.dp, ClinicalTealBright.copy(alpha = 0.35f)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
@@ -1068,7 +1003,7 @@ fun ClinicalReasoningCard(
                     modifier = Modifier
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(ClinicalTealBright.copy(alpha = 0.2f)),
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("🧠", fontSize = 11.sp)
@@ -1078,21 +1013,21 @@ fun ClinicalReasoningCard(
                     text = if (isStreaming) "Clinical Diagnostic Reasoning..." else "Clinical Diagnostic Reasoning",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTealBright,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
                 if (isStreaming) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.5.dp,
-                        color = ClinicalTealBright
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = ClinicalTealBright.copy(alpha = 0.7f),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1105,7 +1040,7 @@ fun ClinicalReasoningCard(
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                             fontSize = 11.5.sp,
                             lineHeight = 17.sp,
-                            color = ClinicalTextSecondary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     )
                 }
@@ -1118,8 +1053,8 @@ fun ClinicalReasoningCard(
 fun StreamingIndicator(agentName: String) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF042F2E),
-        border = androidx.compose.foundation.BorderStroke(1.dp, ClinicalTealBright.copy(alpha = 0.4f)),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
         modifier = Modifier.padding(vertical = 8.dp)
     ) {
         Row(
@@ -1129,14 +1064,14 @@ fun StreamingIndicator(agentName: String) {
             CircularProgressIndicator(
                 modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp,
-                color = ClinicalTealBright
+                color = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "$agentName is evaluating clinical literature...",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = ClinicalTealBright
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }
@@ -1163,75 +1098,10 @@ fun ChatInputBar(
             .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
         // Clinical Intelligence Control Bar: Response Style & Answer Depth
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Style Selector Pill
-            Surface(
-                onClick = { showStyleDialog = true },
-                shape = RoundedCornerShape(16.dp),
-                color = MedicalSurfaceElevated,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🎓 Style: ${currentStyle.title}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ClinicalTealBright,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Change Style",
-                        tint = ClinicalTealBright.copy(alpha = 0.7f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            // Depth Selector Pill
-            Surface(
-                onClick = { showDepthDialog = true },
-                shape = RoundedCornerShape(16.dp),
-                color = MedicalSurfaceElevated,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "📊 Depth: ${currentDepth.title}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BioEmerald,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Change Depth",
-                        tint = BioEmerald.copy(alpha = 0.7f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-
-        // Input Surface & Text Field
         Surface(
             shape = RoundedCornerShape(26.dp),
-            color = MedicalSurfaceElevated,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MedicalSurfaceBorder),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -1240,25 +1110,29 @@ fun ChatInputBar(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF042F2E),
-                    modifier = Modifier.padding(end = 4.dp)
-                ) {
-                    Text(
-                        text = "⚕ MediMind",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ClinicalTealBright,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
+                var optionsOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { optionsOpen = true }) {
+                        Icon(Icons.Default.Psychology, contentDescription = "Response options")
+                    }
+                    DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Style · ${currentStyle.title}") },
+                            onClick = { optionsOpen = false
+                                showStyleDialog = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Depth · ${currentDepth.title}") },
+                            onClick = { optionsOpen = false
+                                showDepthDialog = true }
+                        )
+                    }
                 }
 
                 OutlinedTextField(
                     value = text,
                     onValueChange = onTextChanged,
-                    placeholder = { Text("Message AgentX Medical", color = ClinicalTextMuted, fontSize = 14.sp) },
+                    placeholder = { Text("Message AgentX Medical", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp) },
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 4.dp),
@@ -1267,9 +1141,9 @@ fun ChatInputBar(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = ClinicalTextPrimary,
-                        unfocusedTextColor = ClinicalTextPrimary,
-                        cursorColor = ClinicalTealBright
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.primary
                     )
                 )
 
@@ -1296,14 +1170,14 @@ fun ChatInputBar(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(
-                                if (text.isNotBlank()) Brush.linearGradient(listOf(ClinicalTealBright, BioEmerald))
-                                else Brush.linearGradient(listOf(MedicalSurfaceBorder, MedicalSurfaceBorder))
+                                if (text.isNotBlank()) Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, BioEmerald))
+                                else Brush.linearGradient(listOf(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.outlineVariant))
                             )
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send",
-                            tint = if (text.isNotBlank()) MedicalVoid else ClinicalTextMuted,
+                            tint = if (text.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1321,7 +1195,7 @@ fun ChatInputBar(
                     "Select Response Style",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
@@ -1334,10 +1208,10 @@ fun ChatInputBar(
                                 showStyleDialog = false
                             },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) Color(0xFF063342) else MedicalSurfaceElevated,
+                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (isSelected) ClinicalTealBright else MedicalSurfaceBorder
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1347,14 +1221,14 @@ fun ChatInputBar(
                                         text = style.title,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) ClinicalTealBright else ClinicalTextPrimary
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
                                     if (isSelected) {
                                         Icon(
                                             Icons.Default.Check,
                                             contentDescription = null,
-                                            tint = ClinicalTealBright,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -1363,14 +1237,14 @@ fun ChatInputBar(
                                 Text(
                                     text = style.shortDescription,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = ClinicalTextSecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.5.sp
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Audience: ${style.targetAudience}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = ClinicalTextMuted,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 10.5.sp
                                 )
                             }
@@ -1380,10 +1254,10 @@ fun ChatInputBar(
             },
             confirmButton = {
                 TextButton(onClick = { showStyleDialog = false }) {
-                    Text("Close", color = ClinicalTealBright)
+                    Text("Close", color = MaterialTheme.colorScheme.primary)
                 }
             },
-            containerColor = MedicalSurface,
+            containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(16.dp)
         )
     }
@@ -1397,7 +1271,7 @@ fun ChatInputBar(
                     "Select Answer Depth",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
@@ -1410,10 +1284,10 @@ fun ChatInputBar(
                                 showDepthDialog = false
                             },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) Color(0xFF042F2E) else MedicalSurfaceElevated,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (isSelected) BioEmerald else MedicalSurfaceBorder
+                                if (isSelected) BioEmerald else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1423,18 +1297,18 @@ fun ChatInputBar(
                                         text = depth.title,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) BioEmerald else ClinicalTextPrimary
+                                        color = if (isSelected) BioEmerald else MaterialTheme.colorScheme.onSurface
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFF063342)
+                                        color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
                                         Text(
                                             text = "${depth.tokenBudget} tokens",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
-                                            color = ClinicalTealBright,
+                                            color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -1452,7 +1326,7 @@ fun ChatInputBar(
                                 Text(
                                     text = depth.shortDescription,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = ClinicalTextSecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.5.sp
                                 )
                             }
@@ -1462,10 +1336,10 @@ fun ChatInputBar(
             },
             confirmButton = {
                 TextButton(onClick = { showDepthDialog = false }) {
-                    Text("Close", color = ClinicalTealBright)
+                    Text("Close", color = MaterialTheme.colorScheme.primary)
                 }
             },
-            containerColor = MedicalSurface,
+            containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(16.dp)
         )
     }
@@ -1478,8 +1352,6 @@ fun ChatInputBar(
 private fun EmptyMedicalChatPlaceholder(
     activeModel: com.agentx.medical.domain.models.GGUFModel?,
     onSwitchModelClick: () -> Unit,
-    currentStyle: ResponseStyle = ResponseStyle.DEFAULT,
-    currentDepth: AnswerDepth = AnswerDepth.DEFAULT,
     onQuickPrompt: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1491,49 +1363,69 @@ private fun EmptyMedicalChatPlaceholder(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "What would you like to review?",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = ClinicalTextPrimary
-        )
-        Surface(
-            onClick = onSwitchModelClick,
-            shape = RoundedCornerShape(24.dp),
-            color = colors.secondaryContainer
+        Box(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF073C40), Color(0xFF11655F))))
         ) {
-            Text(
-                text = activeModel?.name ?: "Choose a model",
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSecondaryContainer,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                val center = androidx.compose.ui.geometry.Offset(size.width * 1.06f, size.height * 0.15f)
+                for (ring in 1..7) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.14f),
+                        radius = size.minDimension * ring * 0.17f,
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                    )
+                }
+            }
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "What would you like to review?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Surface(
+                    onClick = onSwitchModelClick,
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.24f)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Memory, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text(activeModel?.name ?: "Choose a model", color = Color.White, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
         }
-        Text(
-            text = "${currentStyle.title} · ${currentDepth.title}",
-            color = ClinicalTextSecondary,
-            style = MaterialTheme.typography.bodySmall
-        )
-        Spacer(Modifier.height(4.dp))
         val starters = listOf(
             "Quiz me on a topic" to "Give me a clinical study question. Ask which specialty and difficulty I prefer first.",
             "Build a differential" to "Help me practice a differential diagnosis using a fictional case. Let me reason through it before revealing the answer.",
             "Explain a mechanism" to "Help me understand a disease mechanism. Ask which condition I want to study."
         )
-        starters.forEach { (title, prompt) ->
-            Surface(
-                onClick = { onQuickPrompt(prompt) },
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surfaceVariant
-            ) {
+        val icons = listOf(Icons.Default.Lightbulb, Icons.Default.Psychology, Icons.Default.AutoAwesome)
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                .background(colors.surfaceVariant)
+        ) {
+            starters.forEachIndexed { index, (title, prompt) ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().clickable { onQuickPrompt(prompt) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(title, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
-                        tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(icons[index], contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Text(title, modifier = Modifier.weight(1f), color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                }
+                if (index < starters.lastIndex) {
+                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(start = 48.dp), color = colors.outlineVariant)
                 }
             }
         }
