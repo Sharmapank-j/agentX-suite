@@ -30,6 +30,24 @@ data class ExtendedModelConfig(
     val systemPrompt: String? = null,
     val keepLoadedInRam: Boolean = true
 ) {
+    fun toGrammar(): String? = when (outputFormat) {
+        OutputFormat.TEXT -> null
+        OutputFormat.JSON -> com.agentx.core.inference.util.JsonGrammarBuilder.GENERIC_JSON_GBNF.trim()
+        OutputFormat.JSON_SCHEMA -> com.agentx.core.inference.util.JsonGrammarBuilder.fromJsonSchema(jsonSchema)
+    }
+
+    fun formatPrompt(prompt: String): String = when (outputFormat) {
+        OutputFormat.TEXT -> prompt
+        OutputFormat.JSON -> {
+            if (prompt.contains("JSON", ignoreCase = true)) prompt
+            else "$prompt\n\n[Respond strictly with valid JSON only. Do not enclose in markdown codeblocks.]"
+        }
+        OutputFormat.JSON_SCHEMA -> {
+            val schemaPrompt = jsonSchema?.let { "\nAdhere to the following JSON schema:\n$it" } ?: ""
+            "$prompt$schemaPrompt\n\n[Respond strictly with valid JSON adhering to the specified schema.]"
+        }
+    }
+
     fun serialize(): String {
         return try {
             kotlinx.serialization.json.Json.encodeToString(serializer(), this)
@@ -118,6 +136,11 @@ data class GenerationProfile(
                 "$prompt$schemaPrompt\n\n[Respond strictly with valid JSON adhering to the specified schema.]"
             }
         }
+        val effectiveGrammar = when (outputFormat) {
+            OutputFormat.TEXT -> null
+            OutputFormat.JSON -> com.agentx.core.inference.util.JsonGrammarBuilder.GENERIC_JSON_GBNF.trim()
+            OutputFormat.JSON_SCHEMA -> com.agentx.core.inference.util.JsonGrammarBuilder.fromJsonSchema(jsonSchema)
+        }
         return GenerationRequest(
             prompt = effectivePrompt,
             systemPrompt = overrideSystemPrompt ?: systemPrompt,
@@ -130,7 +153,8 @@ data class GenerationProfile(
             stopSequences = stopSequences,
             tools = tools,
             preferredModelId = preferredModelId,
-            executionMode = executionMode
+            executionMode = executionMode,
+            grammar = effectiveGrammar
         )
     }
 

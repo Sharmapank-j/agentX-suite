@@ -1,43 +1,22 @@
-# AgentX Suite v1.0.0 — Production Release Checklist
+# AgentX Suite — Verified Release Audit Checklist (v1.1.1)
 
-| Category | Verification Item | Status | Verification Detail / Artifact |
-| :--- | :--- | :---: | :--- |
-| **1. Brand & Design** | Geometric Neural-X brand symbol created | ✅ PASSED | `assets/branding/agentx_symbol.svg` |
-| | Full brand asset pack (primary, secondary, mono, light, dark) | ✅ PASSED | `assets/branding/` (11 distinct vector assets) |
-| | Android Adaptive Vector Drawables deployed | ✅ PASSED | `ic_launcher_foreground.xml` & `ic_launcher_background.xml` in `:app`, `:medical`, `:admin` |
-| | 512x512 Store Listing icons generated | ✅ PASSED | `assets/agentx/agentx_512.png`, `assets/agentx_medical/agentx_medical_512.png`, `assets/agentx_serve/agentx_serve_512.png` |
-| | Brand Guidelines documentation complete | ✅ PASSED | [docs/BRAND_GUIDELINES.md](BRAND_GUIDELINES.md) |
-| **2. Visual & Themes** | Dark & Light Material Design 3 ColorSchemes | ✅ PASSED | Cyber, Clinical, and Server palettes implemented |
-| | Dynamic theme toggling wired to ViewModel | ✅ PASSED | Tested in `MainActivity.kt` across `:app` and `:medical` |
-| | System status and navigation bar edge-to-edge styling | ✅ PASSED | Fully integrated with M3 transparent window insets |
-| | High contrast & WCAG 2.1 AA text legibility | ✅ PASSED | Verified contrast ratios >= 4.5:1 |
-| **3. Components & UI** | Shared Design System specifications | ✅ PASSED | [docs/DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) |
-| | Consistent touch targets (>= 48dp) | ✅ PASSED | Standardized across all interactive icon buttons |
-| | Reusable message input, chat bubbles, and model cards | ✅ PASSED | Unified styling and state flows |
-| | Haptic feedback toggle support | ✅ PASSED | Integrated in Settings across `:app` and `:medical` |
-| **4. Responsive Adaptation**| Compact phone layouts (<600dp) | ✅ PASSED | Tested on 1080x2400 physical screen |
-| | Foldable & tablet layout responsiveness | ✅ PASSED | Jetpack Compose adaptive column wrapping |
-| | Multi-window and split-screen mode support | ✅ PASSED | Recomposition preserves active conversation state |
-| **5. Functional Integrity** | Real local GGUF execution via `libagentx_llama.so` | ✅ PASSED | Verified on Snapdragon 695 @ 8.6 tokens/sec |
-| | Multimodal local vision serving enabled | ✅ PASSED | Updated `KtorAgentXServer.kt` to allow vision payloads |
-| | WebRTC P2P Direct DataChannel streaming | ✅ PASSED | Verified direct UDP token streaming |
-| | Active reverse tunnel engine (Pinggy/Cloudflare) | ✅ PASSED | Integrated in `TunnelManager.kt` |
-| | Deterministic medical calculators & disclaimers | ✅ PASSED | Verified CHA2DS2-VASc, Wells, eGFR, MAP |
-| **6. Performance & Speed** | Hardware-aware CPU performance core clamping | ✅ PASSED | `sysconf(_SC_NPROCESSORS_ONLN)` prevents throttling |
-| | Memory mapping efficiency (mmap) | ✅ PASSED | ~1.2 GB virtual memory footprint for 1.1 GB GGUF |
-| | Real-time hardware profiler telemetry | ✅ PASSED | TTFT, token/s, RAM PSS, thermal status |
-| **7. Security & Privacy** | Hardware-backed AES-256-GCM encryption | ✅ PASSED | Implemented in `SecureCredentialStore.kt` |
-| | SharedPreferences plaintext migration | ✅ PASSED | Automated transparent migration on initial load |
-| | Background service isolation (`exported="false"`) | ✅ PASSED | Fixed `AgentXServerService` in `admin/AndroidManifest.xml` |
-| | Scoped storage access (SAF) | ✅ PASSED | Zero broad storage permissions requested |
-| | CI/CD release workflow protection | ✅ PASSED | Restricted to authenticated semver tags only |
-| | Security documentation published | ✅ PASSED | [docs/SECURITY.md](SECURITY.md) and [SECURITY.md](../SECURITY.md) |
-| **8. Build & Test Quality**| Multi-module Gradle configuration | ✅ PASSED | Clean build across `:core`, `:app`, `:medical`, `:admin` |
-| | 100% Unit test pass rate | ✅ PASSED | All test suites green across all 4 modules |
-| | No unresolved critical linter errors | ✅ PASSED | Zero fatal lint violations |
-| **9. Documentation** | Updated root README.md | ✅ PASSED | Updated with v1.0.0 architecture & benchmarks |
-| | Complete architecture documentation | ✅ PASSED | [docs/ARCHITECTURE.md](ARCHITECTURE.md) |
-| | Comprehensive CHANGELOG.md | ✅ PASSED | Full v1.0.0 release notes |
-| | Local GGUF deployment guide | ✅ PASSED | [docs/LOCAL_GGUF_GUIDE.md](LOCAL_GGUF_GUIDE.md) |
-| | Networking & P2P guide | ✅ PASSED | [docs/NETWORKING.md](NETWORKING.md) |
-| **10. Release Verdict** | Final QA & Release Approval | ✅ **APPROVED** | **PROCEED TO RELEASE (v1.0.0)** |
+**Audit Date:** November 27, 2026  
+**Target Version:** `v1.1.1` (`versionCode = 4`)
+
+| Category | Verification Item | Audit Status | Verified Evidence / Honest Notes |
+|---|---|---|---|
+| **1. Build & CI/CD** | Gated CI workflow on `v*` tags | ✅ VERIFIED | `.github/workflows/android-ci.yml` executes `testDebugUnitTest`, `assembleRelease`, `:core:publishRelease...`, and `softprops/action-gh-release@v2`. |
+| | Non-debuggable release APKs | ✅ VERIFIED | Verified via `aapt2 dump badging` (`com.agentx`, `com.agentx.medical`, `com.agentx.admin`, `versionCode=4`, `versionName=1.1.1`, `application-debuggable` absent). |
+| | APK Signature Scheme v2 | ✅ VERIFIED | Verified via `apksigner` (`Number of signers: 1`, `v2 scheme: true`). *(Uses Gradle debug signing config; dedicated upload keystore needed before Play Store submission.)* |
+| **2. Automated Tests** | Unit test execution across all 4 modules | ✅ VERIFIED | `./gradlew testDebugUnitTest` passes across 45 suites (207 unit tests total across `:core`, `:app`, `:medical`, `:admin`). |
+| | Android Instrumentation (`androidTest`) | ⚠️ NOT PRESENT | No `src/androidTest/` directories exist yet; on-device checks performed via ADB scripts and manual smoke runs. |
+| **3. Native Inference** | Upstream `llama.cpp` C++ build (`libagentx_llama.so`) | ✅ VERIFIED | Compiled via NDK `27.0.12077973` & CMake `3.22.1` for `arm64-v8a` & `x86_64` with `mtmd` vision enabled. |
+| | Physical device offline `.gguf` execution | ✅ VERIFIED | Verified on `2201116PI` (`5eb1d795a3b4`) in Airplane Mode (`docs/LLAMA_CPP_ANDROID.md`, `assets/device_tests/live_device_test_report.json`). |
+| **4. Clinical Safety** | 14 deterministic clinical calculators | ✅ VERIFIED | Verified with peer-reviewed literature references (`ClinicalCalculatorsTest.kt`, 16 tests). |
+| | EBM prompt & non-diagnostic disclaimers | ✅ VERIFIED | Anti-fabrication EBM guardrails in `MedicalPromptBuilder.kt`; UI disclaimers in `MedicalChatViewModel` & `DISCLAIMER.md`. |
+| **5. Security & Privacy** | Android Keystore AES-256-GCM secrets | ✅ VERIFIED | `SecureCredentialStore.kt` (`SecureCredentialStoreTest.kt`, 3 tests). |
+| | Zero-Trust Serve Auth & WAN guard | ✅ VERIFIED | `ClientManager.kt` rejects static dev key on public WAN IPs (`AgentXServerServingTest.kt`, 4 tests). |
+| | Canonical path traversal checks | ✅ VERIFIED | `ModelFileManager.kt` (`:app` & `:medical`) + `OtaVerifier.kt` sanitize IDs/filenames and enforce canonical directory prefixes. |
+| | Scoped storage vs broad storage permission | ⚠️ HONEST NOTE | `MANAGE_EXTERNAL_STORAGE` is declared in manifests for POSIX `.gguf` scanning alongside SAF staging (documented transparently in `PRIVACY_POLICY.md` and `SECURITY.md`). |
+| | Transport TLS / UDP P2P | ⚠️ HONEST NOTE | Encrypted remote transport uses Pinggy SSH/HTTPS tunnel; Ktor runs HTTP `:8080` (`LocalTlsManager` port `8443` not mounted) and `P2PDataChannel` is experimental unencrypted UDP. |
+| **6. Documentation** | Root & `docs/` synchronized to `v1.1.1` | ✅ VERIFIED | `README.md`, `PRIVACY_POLICY.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `docs/*` reconciled against codebase reality. |

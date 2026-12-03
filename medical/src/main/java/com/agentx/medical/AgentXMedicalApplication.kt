@@ -99,6 +99,23 @@ class AgentXMedicalApplication : Application() {
     lateinit var clinicalSupervisor: ClinicalSupervisor
         private set
 
+    lateinit var memoryManager: com.agentx.core.memory.DefaultLongTermMemoryManager
+        private set
+
+    lateinit var coreToolRegistry: com.agentx.core.agent.tools.ToolRegistry
+        private set
+
+    lateinit var mcpServerRegistry: com.agentx.core.agent.tools.mcp.McpServerRegistry
+        private set
+
+    private val appScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    lateinit var nsdDiscovery: com.agentx.medical.core.discovery.GatewayNsdDiscovery
+        private set
+
+    lateinit var ragEngine: com.agentx.core.rag.RagEngine
+        private set
+
     override fun onCreate() {
         super.onCreate()
 
@@ -190,9 +207,72 @@ class AgentXMedicalApplication : Application() {
             executionQueue = executionQueue
         )
 
+        nsdDiscovery = com.agentx.medical.core.discovery.GatewayNsdDiscovery(this)
+        ragEngine = com.agentx.core.rag.RagEngine(
+            vectorStore = com.agentx.core.rag.DiskBackedVectorStore(File(filesDir, "rag_vectors.json"))
+        )
+        memoryManager = com.agentx.core.memory.DefaultLongTermMemoryManager(
+            persistenceBridge = com.agentx.medical.data.repository.RoomMemoryPersistenceBridge(database.memoryDao())
+        )
+        coreToolRegistry = com.agentx.core.agent.tools.ToolRegistry()
+        val localMcpClient = com.agentx.core.agent.tools.LocalMcpClient(
+            serverName = "AgentX-Medical-Embedded-MCP",
+            initialTools = listOf(
+                com.agentx.core.agent.tools.CalculatorTool(),
+                com.agentx.core.agent.tools.SystemTimeTool(),
+                com.agentx.core.agent.tools.MemoryStatusTool()
+            )
+        )
+        mcpServerRegistry = com.agentx.core.agent.tools.mcp.McpServerRegistry(
+            toolRegistry = coreToolRegistry,
+            memoryManager = memoryManager,
+            isRemoteExecutionAllowed = {
+                hybridInferenceEngine.inferenceMode != com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY
+            },
+            onEndpointsChanged = { endpoints -> preferencesManager.saveMcpEndpoints(endpoints) }
+        )
+        mcpServerRegistry.setGlobalAutoUpdate(preferencesManager.loadMcpAutoUpdateEnabled())
+        appScope.launch {
+            memoryManager.initializeFromStore()
+            preferencesManager.loadUserProfile().toMemoryEntries().forEach { entry ->
+                memoryManager.store(entry)
+            }
+            mcpServerRegistry.registerServer(localMcpClient, isLocal = true, autoUpdateEnabled = true)
+            preferencesManager.loadMcpEndpoints().forEach { endpoint ->
+                mcpServerRegistry.registerOrUpgradeEndpoint(endpoint)
+            }
+            val cfg = preferencesManager.loadCloudConfig()
+            if (hybridInferenceEngine.inferenceMode != com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY &&
+                cfg.customBaseUrl.isNotBlank() &&
+                cfg.customBaseUrl != "http://192.168.1.100:8080/v1"
+            ) {
+                com.agentx.core.context.MemoryAndMcpCoordinator.connectOrUpgradeServeHubMcp(
+                    mcpRegistry = mcpServerRegistry,
+                    gatewayBaseUrl = cfg.customBaseUrl,
+                    apiKey = cfg.gatewayApiKey
+                )
+            }
+            mcpServerRegistry.startAutoSyncLoop(appScope, intervalMs = 30_000L)
+        }
+        appScope.launch {
+            nsdDiscovery.discoveredHubs.collect { hubs ->
+                val hub = hubs.firstOrNull() ?: return@collect
+                if (hybridInferenceEngine.inferenceMode != com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY &&
+                    preferencesManager.loadMcpAutoUpdateEnabled()
+                ) {
+                    com.agentx.core.context.MemoryAndMcpCoordinator.connectOrUpgradeServeHubMcp(
+                        mcpRegistry = mcpServerRegistry,
+                        gatewayBaseUrl = hub.url,
+                        apiKey = preferencesManager.loadCloudConfig().gatewayApiKey
+                    )
+                }
+            }
+        }
+
         // Automatically scan and register on-device storage models on startup
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val current: List<GGUFModel> = modelRepository.getAllModels().first()
                 if (current.isEmpty()) {
                     val candidateDirs = listOfNotNull(
@@ -206,6 +286,7 @@ class AgentXMedicalApplication : Application() {
                         if (!dir.exists() || !dir.isDirectory) continue
                         val ggufFiles = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) } ?: emptyList()
                         for (file in ggufFiles) {
+                            val recommendedThreads = com.agentx.core.device.CpuTopologyInspector.inspect().recommendedInferenceThreads
                             val newModel = GGUFModel(
                                 id = "storage_" + file.nameWithoutExtension.replace("[^a-zA-Z0-9._-]".toRegex(), "_"),
                                 name = file.nameWithoutExtension,
@@ -219,7 +300,8 @@ class AgentXMedicalApplication : Application() {
                                 quantization = "Q5_K_M",
                                 capabilityProfile = "clinical-consultant",
                                 isStaged = true,
-                                isActive = true
+                                isActive = true,
+                                threads = recommendedThreads
                             )
                             modelRepository.addModel(newModel)
                             modelRepository.setActiveModel(newModel.id)
@@ -227,10 +309,13 @@ class AgentXMedicalApplication : Application() {
                                 ModelConfig(
                                     modelId = newModel.id,
                                     modelPath = newModel.filePath,
-                                    contextLength = newModel.contextLength.coerceIn(512, 3840),
-                                    threads = newModel.threads.coerceIn(1, 4),
+                                    contextLength = preferencesManager.loadContextLength().coerceIn(512, 8192),
+                                    threads = preferencesManager.loadThreads().coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                                    gpuLayers = preferencesManager.effectiveGpuLayers(),
                                     temperature = newModel.temperature,
-                                    topP = newModel.topP
+                                    topP = newModel.topP,
+                                    flashAttention = preferencesManager.loadFlashAttention(),
+                                    kvQuantQ8 = preferencesManager.loadKvQuantQ8()
                                 )
                             )
                             break
@@ -246,10 +331,13 @@ class AgentXMedicalApplication : Application() {
                             ModelConfig(
                                 modelId = active.id,
                                 modelPath = active.filePath,
-                                contextLength = active.contextLength.coerceIn(512, 3840),
-                                threads = active.threads.coerceIn(1, 4),
+                                contextLength = preferencesManager.loadContextLength().coerceIn(512, 8192),
+                                threads = preferencesManager.loadThreads().coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                                gpuLayers = preferencesManager.effectiveGpuLayers(),
                                 temperature = active.temperature,
-                                topP = active.topP
+                                topP = active.topP,
+                                flashAttention = preferencesManager.loadFlashAttention(),
+                                kvQuantQ8 = preferencesManager.loadKvQuantQ8()
                             )
                         )
                     }

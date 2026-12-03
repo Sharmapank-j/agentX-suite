@@ -29,7 +29,7 @@ data class ComponentManifest(
 data class OtaManifest(
     val manifestVersion: Int = 1,
     val publishedAtEpochMs: Long = System.currentTimeMillis(),
-    val serverVersion: String = "1.0.0",
+    val serverVersion: String = "1.1.1",
     val channel: String = "stable",
     val components: List<ComponentManifest> = emptyList()
 )

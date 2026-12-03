@@ -7,15 +7,18 @@ import kotlinx.serialization.Serializable
 data class ModelConfig(
     val modelId: String,
     val modelPath: String,
-    val contextLength: Int = 2048,
+    val contextLength: Int = 4096,
     val threads: Int = 4,
-    val gpuLayers: Int = 0,
+    val gpuLayers: Int = -1,
     val batchSize: Int = 512,
     val temperature: Float = 0.7f,
     val topP: Float = 0.9f,
     val topK: Int = 40,
     val repeatPenalty: Float = 1.1f,
-    val seed: Int = 0
+    val seed: Int = 0,
+    val flashAttention: Boolean = true,
+    val kvQuantQ8: Boolean = true,
+    val warmupOnLoad: Boolean = false
 )
 
 @Serializable
@@ -26,9 +29,11 @@ data class InferenceRequest(
     val temperature: Float = 0.7f,
     val topP: Float = 0.9f,
     val topK: Int = 40,
+    val minP: Float = 0.05f,
     val repeatPenalty: Float = 1.1f,
     val seed: Int = 0,
-    val stopSequences: List<String> = emptyList()
+    val stopSequences: List<String> = emptyList(),
+    val grammar: String? = null
 )
 
 sealed interface GenerationEvent {
@@ -37,7 +42,12 @@ sealed interface GenerationEvent {
         val totalTokens: Int,
         val promptTokens: Int,
         val completionTokens: Int,
-        val durationMs: Long
+        val durationMs: Long,
+        val tokensPerSecond: Double = 0.0,
+        val ttftMs: Long = 0L,
+        val cachedPromptTokens: Int = 0,
+        val prefillMs: Long = 0L,
+        val decodeMs: Long = 0L
     ) : GenerationEvent
     data class Error(val throwable: Throwable, val message: String) : GenerationEvent
 }
@@ -57,7 +67,9 @@ data class ModelStatus(
     val activeModelId: String? = null,
     val activeModelName: String? = null,
     val memoryUsageBytes: Long = 0L,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val engineBanner: String = "",
+    val gpuOffloadSupported: Boolean = false
 )
 
 interface InferenceEngine {
@@ -66,4 +78,5 @@ interface InferenceEngine {
     suspend fun stopGeneration()
     suspend fun unloadModel()
     fun getModelStatus(): ModelStatus
+    suspend fun computeEmbedding(text: String): FloatArray? = null
 }

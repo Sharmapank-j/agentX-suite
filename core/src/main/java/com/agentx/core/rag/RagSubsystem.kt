@@ -99,6 +99,7 @@ class SlidingWindowChunker : DocumentChunker {
 interface VectorStore {
     suspend fun insertChunks(chunks: List<DocumentChunk>)
     suspend fun searchSimilar(queryEmbedding: FloatArray, topK: Int = 5, threshold: Float = 0.65f): List<DocumentCitation>
+    suspend fun searchLexical(query: String, topK: Int = 5): List<DocumentCitation> = emptyList()
     suspend fun deleteDocument(documentId: String)
     suspend fun getChunkCount(): Int
 }

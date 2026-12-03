@@ -9,6 +9,21 @@ enum class CloudProvider(val displayName: String) {
 }
 
 @Serializable
+enum class CloudProviderPreset(
+    val displayName: String,
+    val provider: CloudProvider,
+    val defaultBaseUrl: String,
+    val defaultModel: String
+) {
+    GEMINI("Gemini Cloud", CloudProvider.GEMINI, "https://generativelanguage.googleapis.com", "gemini-2.5-flash"),
+    AGENTX_SERVE_LAN("AgentX Serve LAN", CloudProvider.CUSTOM_GATEWAY, "http://192.168.1.100:8080/v1", "medimind-v2-q5_k_m"),
+    OPENAI("OpenAI", CloudProvider.CUSTOM_GATEWAY, "https://api.openai.com/v1", "gpt-4o-mini"),
+    OPENROUTER_CLAUDE("OpenRouter / Claude", CloudProvider.CUSTOM_GATEWAY, "https://openrouter.ai/api/v1", "anthropic/claude-3.5-sonnet"),
+    OLLAMA("Ollama LAN", CloudProvider.CUSTOM_GATEWAY, "http://192.168.1.100:11434/v1", "llama3.2"),
+    CUSTOM_GATEWAY("Custom Gateway", CloudProvider.CUSTOM_GATEWAY, "http://192.168.1.100:8080/v1", "custom-model")
+}
+
+@Serializable
 enum class InferenceMode(val displayName: String, val description: String) {
     LOCAL_ONLY("Local GGUF (Offline)", "Strictly on-device execution powered by native llama.cpp. 100% offline."),
     CLOUD_ONLY("Cloud Model (Online)", "Direct cloud inference with Google Gemini for maximum reasoning accuracy."),
@@ -21,13 +36,20 @@ data class CloudModelConfig(
     val geminiApiKey: String = "",
     val gatewayApiKey: String = "",
     val apiKey: String = "",
-    val modelName: String = "gemini-3.8-flash",
+    val modelName: String = "gemini-2.5-flash",
     val customBaseUrl: String = "http://192.168.1.100:8080/v1",
     val inferenceMode: InferenceMode = InferenceMode.LOCAL_ONLY,
     val temperature: Float = 0.7f,
     val maxOutputTokens: Int = 1024,
-    val isEnabled: Boolean = false
+    val isEnabled: Boolean = false,
+    val enableGoogleSearchGrounding: Boolean = false
 ) {
+    fun applyPreset(preset: CloudProviderPreset): CloudModelConfig = copy(
+        provider = preset.provider,
+        customBaseUrl = preset.defaultBaseUrl,
+        modelName = preset.defaultModel
+    )
+
     fun apiKeyFor(provider: CloudProvider = this.provider): String {
         return when (provider) {
             CloudProvider.GEMINI -> geminiApiKey.trim()
@@ -37,9 +59,9 @@ data class CloudModelConfig(
 
     companion object {
         val AVAILABLE_GEMINI_MODELS = listOf(
-            "gemini-3.8-flash" to "Gemini 3.8 Flash (State-of-the-Art Multimodal Vision & Reasoning)",
-            "gemini-3.5-flash-lite" to "Gemini 3.5 Flash-Lite (High-Throughput Multimodal Execution)",
-            "gemini-4-argon" to "Gemini 4 Argon (Maximum Reasoning, Architecture & Coding)"
+            "gemini-2.5-flash" to "Gemini 2.5 Flash (Fast Multimodal Vision & Reasoning)",
+            "gemini-2.5-pro" to "Gemini 2.5 Pro (Maximum Reasoning, Architecture & Coding)",
+            "gemini-2.0-flash" to "Gemini 2.0 Flash (Balanced Latency & Multimodal Support)"
         )
     }
 }

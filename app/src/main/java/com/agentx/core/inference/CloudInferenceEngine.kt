@@ -137,9 +137,16 @@ class CloudInferenceEngine(
             }"""
         } else ""
 
+        val groundingBlock = if (config.enableGoogleSearchGrounding) {
+            """
+            "tools": [{"googleSearch": {}}],
+            """.trimIndent()
+        } else ""
+
         val payload = """
             {
                 $systemBlock
+                $groundingBlock
                 "contents": [
                     {
                         "role": "user",
@@ -166,6 +173,7 @@ class CloudInferenceEngine(
             throw IllegalStateException("Gemini API Error ($responseCode): $errorBody")
         }
 
+        val groundedCitations = linkedMapOf<String, String>()
         BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
             var line: String?
             while (reader.readLine().also { line = it } != null) {
@@ -179,7 +187,8 @@ class CloudInferenceEngine(
                         try {
                             val parsed = Json.parseToJsonElement(jsonStr).jsonObject
                             val candidates = parsed["candidates"]?.jsonArray
-                            val parts = candidates?.firstOrNull()?.jsonObject
+                            val firstCand = candidates?.firstOrNull()?.jsonObject
+                            val parts = firstCand
                                 ?.get("content")?.jsonObject
                                 ?.get("parts")?.jsonArray
 
@@ -189,6 +198,16 @@ class CloudInferenceEngine(
                             if (!text.isNullOrEmpty()) {
                                 onToken(text)
                             }
+                            firstCand?.get("groundingMetadata")?.jsonObject
+                                ?.get("groundingChunks")?.jsonArray
+                                ?.forEach { chunkEl ->
+                                    val webObj = chunkEl.jsonObject["web"]?.jsonObject
+                                    val uri = webObj?.get("uri")?.jsonPrimitive?.content
+                                    val title = webObj?.get("title")?.jsonPrimitive?.content ?: uri
+                                    if (!uri.isNullOrBlank() && !title.isNullOrBlank()) {
+                                        groundedCitations[uri] = title
+                                    }
+                                }
                         } catch (_: Exception) {
                             // Non-fatal chunk parsing error
                         }
@@ -196,13 +215,22 @@ class CloudInferenceEngine(
                 }
             }
         }
+        if (groundedCitations.isNotEmpty()) {
+            val footer = buildString {
+                append("\n\n---\n**Web Grounding Sources:**\n")
+                groundedCitations.entries.take(5).forEachIndexed { i, (uri, title) ->
+                    append("- [${i + 1}] [$title]($uri)\n")
+                }
+            }
+            onToken(footer)
+        }
     }
 
     private suspend fun generateOpenAiCompatible(
         request: InferenceRequest,
         onToken: suspend (String) -> Unit
     ) = withContext(Dispatchers.IO) {
-        // Attempt low-latency zero-relay WebRTC P2P DataChannel streaming first if available
+        // Attempt direct UDP P2P DataChannel streaming first if connected (text-only)
         val p2p = p2pChannel
         if (p2p != null && p2p.isConnected() && request.imageBase64.isNullOrBlank()) {
             val reqId = java.util.UUID.randomUUID().toString()

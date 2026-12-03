@@ -1,5 +1,9 @@
 package com.agentx.core.memory
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -19,7 +23,32 @@ import java.util.UUID
  */
 
 @Serializable
+enum class MemoryTier(val displayName: String, val roleSummary: String) {
+    /** High-signal useful results, numbers, decisions, and outcomes of the current chat. */
+    INSTANT(
+        displayName = "Instant",
+        roleSummary = "Useful results and settled conclusions from the current chat"
+    ),
+    /** Active tools, skills, profile traits, documents, and recent patterns usable in this chat. */
+    RECENT(
+        displayName = "Recent",
+        roleSummary = "All capabilities, profile facts, and workflows usable in the current chat"
+    ),
+    /** External-peer, offline, gated, or parked context NOT usable at present. */
+    REMOTE(
+        displayName = "Remote",
+        roleSummary = "Standby, offline, or restricted context not usable at present"
+    )
+}
+
+@Serializable
 enum class MemoryType {
+    /** Useful outcomes and key findings distilled from the active chat session */
+    INSTANT,
+    /** Capabilities, tools, profile traits, and recent workflow skills usable in this chat */
+    RECENT,
+    /** Standby, offline, external-peer, or restricted context not usable at present */
+    REMOTE,
     /** Durable user attributes, preferences, background, and stylistic requirements */
     PROFILE,
     /** Semantic summaries of past conversations, decisions, and outcomes */
@@ -44,20 +73,43 @@ data class MemoryEntry(
     val lastAccessedAtMs: Long = System.currentTimeMillis(),
     val accessCount: Int = 0,
     val expiresAtMs: Long? = null,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val conversationId: String? = null,
+    val source: String = "local",
+    val isUsableInCurrentChat: Boolean = type != MemoryType.REMOTE,
+    val unavailabilityReason: String? = null
 ) {
     val isExpired: Boolean
         get() = expiresAtMs != null && System.currentTimeMillis() > expiresAtMs
+
+    val resolvedTier: MemoryTier
+        get() = when {
+            type == MemoryType.REMOTE || !isUsableInCurrentChat -> MemoryTier.REMOTE
+            type == MemoryType.INSTANT || type == MemoryType.WORKING -> MemoryTier.INSTANT
+            else -> MemoryTier.RECENT
+        }
 }
 
 @Serializable
 data class MemoryQuery(
     val query: String = "",
     val types: Set<MemoryType> = MemoryType.entries.toSet(),
+    val tiers: Set<MemoryTier>? = null,
+    val conversationId: String? = null,
     val tags: List<String> = emptyList(),
     val minImportance: Float = 0.0f,
     val limit: Int = 5
 )
+
+@Serializable
+data class ThreeTierMemorySnapshot(
+    val instantMemories: List<MemoryEntry> = emptyList(),
+    val recentCapabilities: List<MemoryEntry> = emptyList(),
+    val remoteStandbyMemories: List<MemoryEntry> = emptyList()
+) {
+    val totalCount: Int
+        get() = instantMemories.size + recentCapabilities.size + remoteStandbyMemories.size
+}
 
 interface LongTermMemoryStore {
     suspend fun store(entry: MemoryEntry): MemoryEntry
@@ -75,24 +127,43 @@ interface LongTermMemoryStore {
 }
 
 class DefaultLongTermMemoryManager(
-    private val maxCapacity: Int = 500
+    private val maxCapacity: Int = 500,
+    private val persistenceBridge: MemoryPersistenceBridge? = null
 ) : LongTermMemoryStore {
 
     private val lock = Any()
     private val memoryMap = LinkedHashMap<String, MemoryEntry>()
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    override suspend fun store(entry: MemoryEntry): MemoryEntry = synchronized(lock) {
-        val normalized = entry.copy(
-            lastAccessedAtMs = System.currentTimeMillis()
-        )
-        memoryMap[normalized.id] = normalized
-
-        // Auto-prune if capacity exceeded
-        if (memoryMap.size > maxCapacity) {
-            pruneInternal(maxCapacity)
+    suspend fun initializeFromStore() {
+        val bridge = persistenceBridge ?: return
+        val restored = runCatching { bridge.loadAll() }.getOrDefault(emptyList())
+        synchronized(lock) {
+            restored.forEach { entry ->
+                if (!entry.isExpired && !memoryMap.containsKey(entry.id)) {
+                    memoryMap[entry.id] = entry
+                }
+            }
+            if (memoryMap.size > maxCapacity) {
+                pruneInternal(maxCapacity)
+            }
         }
-        normalized
+    }
+
+    override suspend fun store(entry: MemoryEntry): MemoryEntry {
+        val normalized = synchronized(lock) {
+            val item = entry.copy(lastAccessedAtMs = System.currentTimeMillis())
+            memoryMap[item.id] = item
+            if (memoryMap.size > maxCapacity) {
+                pruneInternal(maxCapacity)
+            }
+            item
+        }
+        persistenceBridge?.let { bridge ->
+            persistScope.launch { runCatching { bridge.save(normalized) } }
+        }
+        return normalized
     }
 
     override suspend fun get(id: String): MemoryEntry? = synchronized(lock) {
@@ -127,9 +198,17 @@ class DefaultLongTermMemoryManager(
 
         activeEntries
             .filter { entry ->
-                entry.type in query.types &&
-                        entry.importance >= query.minImportance &&
-                        (query.tags.isEmpty() || query.tags.any { tag -> entry.tags.contains(tag) })
+                val matchesType = entry.type in query.types
+                val matchesTier = query.tiers == null || entry.resolvedTier in query.tiers
+                val matchesConversation = query.conversationId == null ||
+                    entry.resolvedTier != MemoryTier.INSTANT ||
+                    entry.conversationId == null ||
+                    entry.conversationId == query.conversationId
+                matchesType &&
+                    matchesTier &&
+                    matchesConversation &&
+                    entry.importance >= query.minImportance &&
+                    (query.tags.isEmpty() || query.tags.any { tag -> entry.tags.contains(tag) })
             }
             .map { entry ->
                 val score = computeRelevanceScore(entry, queryTokens, now)
@@ -149,6 +228,178 @@ class DefaultLongTermMemoryManager(
             }
     }
 
+    fun listByTier(tier: MemoryTier, conversationId: String? = null): List<MemoryEntry> = synchronized(lock) {
+        memoryMap.values
+            .filter { entry ->
+                !entry.isExpired &&
+                    entry.resolvedTier == tier &&
+                    (tier != MemoryTier.INSTANT || conversationId == null || entry.conversationId == conversationId)
+            }
+            .sortedByDescending { it.lastAccessedAtMs }
+    }
+
+    suspend fun queryThreeTierContext(
+        query: String,
+        conversationId: String?,
+        instantLimit: Int = 4,
+        recentLimit: Int = 6,
+        remoteLimit: Int = 3
+    ): ThreeTierMemorySnapshot {
+        val queryTokens = query.lowercase().split(Regex("[^a-zA-Z0-9]+")).filter { it.isNotBlank() }
+        val now = System.currentTimeMillis()
+
+        return synchronized(lock) {
+            val activeEntries = memoryMap.values.filter { !it.isExpired }
+
+            // Tier 1: INSTANT — useful results from *this* active conversation
+            val instantPool = if (conversationId.isNullOrBlank()) {
+                emptyList()
+            } else {
+                activeEntries.filter {
+                    it.resolvedTier == MemoryTier.INSTANT && it.conversationId == conversationId
+                }
+            }
+            val instantRanked = instantPool
+                .map { entry ->
+                    val score = if (queryTokens.isEmpty()) 1f else computeRelevanceScore(entry, queryTokens, now)
+                    entry to score
+                }
+                .sortedWith(compareByDescending<Pair<MemoryEntry, Float>> { it.second > 0f }.thenByDescending { it.first.lastAccessedAtMs })
+                .take(instantLimit)
+                .map { it.first }
+
+            // Tier 2: RECENT — usable capabilities (tools/docs), user profile, and relevant skills/episodics
+            val recentPool = activeEntries.filter { it.resolvedTier == MemoryTier.RECENT && it.isUsableInCurrentChat }
+            val pinnedOrCoreCapabilities = recentPool.filter {
+                it.isPinned || it.source == "mcp_registry" || it.source == "rag_doc" || it.source == "runtime_mode" || it.type == MemoryType.PROFILE
+            }.sortedByDescending { it.importance }
+            val queryMatchedRecent = recentPool
+                .map { it to computeRelevanceScore(it, queryTokens, now) }
+                .filter { if (queryTokens.isNotEmpty()) it.second > 0f else true }
+                .sortedByDescending { it.second }
+                .map { it.first }
+            val recentSelected = (queryMatchedRecent + pinnedOrCoreCapabilities)
+                .distinctBy { it.id }
+                .take(recentLimit)
+
+            // Tier 3: REMOTE — standby/offline/gated context NOT usable at present
+            val remotePool = activeEntries.filter { it.resolvedTier == MemoryTier.REMOTE }
+            val remoteMatched = remotePool
+                .map { it to computeRelevanceScore(it, queryTokens, now) }
+                .sortedWith(compareByDescending<Pair<MemoryEntry, Float>> { it.second }.thenByDescending { it.first.lastAccessedAtMs })
+                .take(remoteLimit)
+                .map { it.first }
+
+            ThreeTierMemorySnapshot(
+                instantMemories = instantRanked,
+                recentCapabilities = recentSelected,
+                remoteStandbyMemories = remoteMatched
+            )
+        }
+    }
+
+    /**
+     * Distills useful outcomes / decisions / numbers / tool results from the current turn
+     * into Tier 1 (INSTANT) memory scoped strictly to [conversationId].
+     */
+    suspend fun captureInstantResult(
+        conversationId: String,
+        userPrompt: String,
+        assistantResponse: String,
+        toolSummary: String? = null,
+        maxDurationTtlMs: Long = 24L * 60 * 60 * 1000L
+    ): MemoryEntry? {
+        if (conversationId.isBlank()) return null
+        val cleanedResponse = assistantResponse.trim()
+        if (cleanedResponse.length < 24 ||
+            cleanedResponse.startsWith("⚠️") ||
+            cleanedResponse.startsWith("Model Inference Unavailable") ||
+            cleanedResponse.startsWith("Clinical Inference Notice")
+        ) {
+            return null
+        }
+
+        val distilled = distillUsefulResult(userPrompt, cleanedResponse, toolSummary)
+        if (distilled.isBlank()) return null
+
+        val now = System.currentTimeMillis()
+        val entry = MemoryEntry(
+            id = "instant_${conversationId}_${now}",
+            type = MemoryType.INSTANT,
+            key = "chat_result_${now}",
+            content = distilled,
+            tags = listOf("instant", "conv:$conversationId", if (toolSummary != null) "tool" else "answer"),
+            importance = if (toolSummary != null) 0.92f else 0.85f,
+            createdAtMs = now,
+            lastAccessedAtMs = now,
+            expiresAtMs = now + maxDurationTtlMs,
+            conversationId = conversationId,
+            source = if (toolSummary != null) "tool_result" else "chat_result",
+            isUsableInCurrentChat = true
+        )
+
+        val stored = store(entry)
+
+        // Cap instant memories per conversation to the latest 12 items so current context stays crisp
+        val overflowIds = synchronized(lock) {
+            val convEntries = memoryMap.values
+                .filter { it.resolvedTier == MemoryTier.INSTANT && it.conversationId == conversationId }
+                .sortedByDescending { it.createdAtMs }
+            if (convEntries.size > 12) {
+                val drop = convEntries.drop(12).map { it.id }
+                drop.forEach { memoryMap.remove(it) }
+                drop
+            } else emptyList()
+        }
+        if (overflowIds.isNotEmpty()) {
+            persistenceBridge?.let { bridge ->
+                persistScope.launch { overflowIds.forEach { runCatching { bridge.delete(it) } } }
+            }
+        }
+        return stored
+    }
+
+    /**
+     * Atomically reconciles managed capability entries between Tier 2 (RECENT - usable now)
+     * and Tier 3 (REMOTE - offline/gated/not usable at present).
+     */
+    suspend fun syncCapabilitiesSnapshot(
+        activeCapabilities: List<MemoryEntry>,
+        remoteCapabilities: List<MemoryEntry>,
+        managedKeyPrefix: String = "cap_"
+    ) {
+        val now = System.currentTimeMillis()
+        val incomingIds = (activeCapabilities.map { it.id } + remoteCapabilities.map { it.id }).toSet()
+
+        val staleIds = synchronized(lock) {
+            memoryMap.values
+                .filter { it.key.startsWith(managedKeyPrefix) && it.id !in incomingIds }
+                .map { it.id }
+        }
+        staleIds.forEach { delete(it) }
+
+        activeCapabilities.forEach { entry ->
+            store(
+                entry.copy(
+                    type = MemoryType.RECENT,
+                    lastAccessedAtMs = now,
+                    isUsableInCurrentChat = true,
+                    unavailabilityReason = null
+                )
+            )
+        }
+        remoteCapabilities.forEach { entry ->
+            store(
+                entry.copy(
+                    type = MemoryType.REMOTE,
+                    lastAccessedAtMs = now,
+                    isUsableInCurrentChat = false,
+                    unavailabilityReason = entry.unavailabilityReason ?: "Unavailable in current session"
+                )
+            )
+        }
+    }
+
     override suspend fun listByType(type: MemoryType): List<MemoryEntry> = synchronized(lock) {
         memoryMap.values.filter { it.type == type && !it.isExpired }
     }
@@ -157,20 +408,44 @@ class DefaultLongTermMemoryManager(
         memoryMap.values.filter { !it.isExpired }.sortedByDescending { it.importance }
     }
 
-    override suspend fun delete(id: String): Boolean = synchronized(lock) {
-        memoryMap.remove(id) != null
+    override suspend fun delete(id: String): Boolean {
+        val removed = synchronized(lock) { memoryMap.remove(id) != null }
+        if (removed) {
+            persistenceBridge?.let { bridge ->
+                persistScope.launch { runCatching { bridge.delete(id) } }
+            }
+        }
+        return removed
     }
 
-    override suspend fun deleteByType(type: MemoryType): Int = synchronized(lock) {
-        val toRemove = memoryMap.values.filter { it.type == type }.map { it.id }
-        toRemove.forEach { memoryMap.remove(it) }
-        toRemove.size
+    override suspend fun deleteByType(type: MemoryType): Int {
+        val toRemove = synchronized(lock) {
+            val ids = memoryMap.values.filter { it.type == type }.map { it.id }
+            ids.forEach { memoryMap.remove(it) }
+            ids
+        }
+        if (toRemove.isNotEmpty()) {
+            persistenceBridge?.let { bridge ->
+                persistScope.launch {
+                    toRemove.forEach { id -> runCatching { bridge.delete(id) } }
+                }
+            }
+        }
+        return toRemove.size
     }
 
-    override suspend fun clearAll(): Int = synchronized(lock) {
-        val size = memoryMap.size
-        memoryMap.clear()
-        size
+    override suspend fun clearAll(): Int {
+        val size = synchronized(lock) {
+            val s = memoryMap.size
+            memoryMap.clear()
+            s
+        }
+        if (size > 0) {
+            persistenceBridge?.let { bridge ->
+                persistScope.launch { runCatching { bridge.deleteAll() } }
+            }
+        }
+        return size
     }
 
     override suspend fun pruneExpiredAndLowImportance(maxEntries: Int): Int = synchronized(lock) {
@@ -208,16 +483,26 @@ class DefaultLongTermMemoryManager(
         json.encodeToString(active)
     }
 
-    override suspend fun importJson(jsonString: String): Int = synchronized(lock) {
+    override suspend fun importJson(jsonString: String): Int {
         val imported = json.decodeFromString<List<MemoryEntry>>(jsonString)
-        var count = 0
-        imported.forEach {
-            if (!it.isExpired) {
-                memoryMap[it.id] = it
-                count++
+        val stored = synchronized(lock) {
+            val list = mutableListOf<MemoryEntry>()
+            imported.forEach {
+                if (!it.isExpired) {
+                    memoryMap[it.id] = it
+                    list.add(it)
+                }
+            }
+            list
+        }
+        if (stored.isNotEmpty()) {
+            persistenceBridge?.let { bridge ->
+                persistScope.launch {
+                    stored.forEach { entry -> runCatching { bridge.save(entry) } }
+                }
             }
         }
-        count
+        return stored.size
     }
 
     /**
@@ -311,10 +596,77 @@ class DefaultLongTermMemoryManager(
         return memories.joinToString("\n") { "- ${it.content}" }
     }
 
+    /**
+     * Renders distinct perspectives for all 3 memory tiers:
+     * 1) Instant (settled results of this chat)
+     * 2) Recent (usable capabilities & user/workflow context for this chat)
+     * 3) Remote (offline/gated/standby reference not usable at present)
+     */
+    fun formatThreeTierForPrompt(snapshot: ThreeTierMemorySnapshot): String {
+        val parts = mutableListOf<String>()
+        if (snapshot.instantMemories.isNotEmpty()) {
+            parts.add(
+                "### Instant Memory (Current Chat Useful Results):\n" +
+                    snapshot.instantMemories.joinToString("\n") { "- ${it.content.trim()}" }
+            )
+        }
+        if (snapshot.recentCapabilities.isNotEmpty()) {
+            parts.add(
+                "### Recent Memory (Active Capabilities & Context Usable Now):\n" +
+                    snapshot.recentCapabilities.joinToString("\n") { "- ${it.content.trim()}" }
+            )
+        }
+        if (snapshot.remoteStandbyMemories.isNotEmpty()) {
+            parts.add(
+                "### Remote Memory (Standby / Not Usable At Present — Reference Only, Do Not Invoke):\n" +
+                    snapshot.remoteStandbyMemories.joinToString("\n") { entry ->
+                        val reason = entry.unavailabilityReason?.takeIf { it.isNotBlank() } ?: "Inactive/remote"
+                        "- ${entry.content.trim()} [Status: $reason]"
+                    }
+            )
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    private fun distillUsefulResult(
+        userPrompt: String,
+        assistantResponse: String,
+        toolSummary: String?
+    ): String {
+        val stripped = assistantResponse
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("^>+\\s*Step \\d+:.*$", RegexOption.MULTILINE), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val bullets = assistantResponse.lines()
+            .map { it.trim() }
+            .filter { (it.startsWith("- ") || it.startsWith("* ") || it.startsWith("• ")) && it.length > 8 }
+            .take(2)
+            .joinToString(" | ") { it.removePrefix("- ").removePrefix("* ").removePrefix("• ").take(90) }
+        val leadSummary = stripped
+            .split(Regex("(?<=[.!?])\\s+"))
+            .filter { it.length >= 12 }
+            .take(2)
+            .joinToString(" ")
+            .ifBlank { stripped }
+            .take(200)
+        val coreOutcome = when {
+            !toolSummary.isNullOrBlank() && leadSummary.isNotBlank() -> "${toolSummary.take(80)} -> $leadSummary"
+            bullets.isNotBlank() && leadSummary.length < 140 -> "$leadSummary ($bullets)"
+            else -> leadSummary
+        }.take(260)
+        val promptFocus = userPrompt.trim().replace(Regex("\\s+"), " ").take(65)
+        return if (coreOutcome.isBlank()) "" else "Topic '$promptFocus': $coreOutcome"
+    }
+
     private fun computeRelevanceScore(entry: MemoryEntry, queryTokens: List<String>, nowMs: Long): Float {
         var score = entry.importance * 0.4f // Baseline importance weight
 
-        if (queryTokens.isEmpty()) return score
+        // Slight perspective affinity boost for Instant & active Recent capabilities
+        if (entry.resolvedTier == MemoryTier.INSTANT) score += 0.08f
+        if (!entry.isUsableInCurrentChat) score *= 0.85f
+
+        if (queryTokens.isEmpty()) return score.coerceIn(0f, 1.0f)
 
         val entryContent = (entry.key + " " + entry.content + " " + entry.tags.joinToString(" ")).lowercase()
         val matchedTokens = queryTokens.count { entryContent.contains(it) }

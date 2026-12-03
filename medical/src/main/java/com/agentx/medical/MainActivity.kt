@@ -7,6 +7,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.agentx.medical.feature.agents.AgentsViewModel
@@ -18,6 +21,13 @@ import com.agentx.medical.navigation.AgentXMedicalNavGraph
 import com.agentx.medical.ui.theme.AgentXMedicalTheme
 
 class MainActivity : ComponentActivity() {
+
+    private var onResumeStorageRefresh: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        onResumeStorageRefresh?.invoke()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -36,7 +46,11 @@ class MainActivity : ComponentActivity() {
                         app.inferenceEngine,
                         app.clinicalSupervisor,
                         app.executionQueue,
-                        app.preferencesManager
+                        app.preferencesManager,
+                        memoryManager = app.memoryManager,
+                        ragEngine = app.ragEngine,
+                        mcpRegistry = app.mcpServerRegistry,
+                        coreToolRegistry = app.coreToolRegistry
                     ) as T
                 }
             }
@@ -84,12 +98,19 @@ class MainActivity : ComponentActivity() {
                         app.executionRepository,
                         app.executionQueue,
                         app.hybridInferenceEngine,
+                        nsdDiscovery = app.nsdDiscovery,
                         preferencesManager = app.preferencesManager,
-                        otaUpdateManager = app.otaUpdateManager
+                        otaUpdateManager = app.otaUpdateManager,
+                        inferenceEngine = app.inferenceEngine,
+                        memoryManager = app.memoryManager,
+                        mcpRegistry = app.mcpServerRegistry,
+                        conversationRepository = app.conversationRepository
                     ) as T
                 }
             }
         }
+
+        onResumeStorageRefresh = { modelsViewModel.refreshStorageIfPermitted() }
 
         setContent {
             val settingsState by settingsViewModel.uiState.collectAsState()
@@ -101,7 +122,20 @@ class MainActivity : ComponentActivity() {
                     modelsViewModel = modelsViewModel,
                     settingsViewModel = settingsViewModel
                 )
-                com.agentx.medical.ui.components.PermissionsDisclosureDialog(appName = "AgentX Medical") {}
+                var disclosureAccepted by remember {
+                    mutableStateOf(com.agentx.medical.ui.components.hasAcceptedPermissionsDisclosure(this@MainActivity))
+                }
+                com.agentx.medical.ui.components.PermissionsDisclosureDialog(appName = "AgentX Medical") {
+                    disclosureAccepted = true
+                }
+                if (disclosureAccepted && !settingsState.userProfile.isOnboardingCompleted) {
+                    com.agentx.medical.ui.components.ProfileOnboardingDialog(
+                        initialProfile = settingsState.userProfile,
+                        isEditing = false,
+                        onDismissOrSkip = {},
+                        onSaveProfile = { profile -> settingsViewModel.saveUserProfile(profile) }
+                    )
+                }
             }
         }
     }

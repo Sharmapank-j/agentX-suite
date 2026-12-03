@@ -1,4 +1,6 @@
-# AgentX Suite — Repair Status and Remaining Work
+# AgentX Suite — Historical Safety Repair Log & Acceptance Record (Reconciled for v1.1.1)
+
+> **Status as of November 27, 2026 (`v1.1.1`):** All P0 native `llama.cpp` runtime items below are implemented and verified on physical hardware (`2201116PI` / `5eb1d795a3b4`), and unit coverage has expanded from 94 tests to **207 tests across 45 suites**. Remaining non-blocking P1 hardening items (port `8443` TLS mounting, AEAD/DTLS on UDP P2P, and `androidTest` instrumentation CI) are tracked in [RELEASE_STATUS.md](RELEASE_STATUS.md) and [SECURITY.md](../SECURITY.md).
 
 ## Follow-up after merge of the first safety patch
 

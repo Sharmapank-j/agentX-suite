@@ -266,6 +266,29 @@ class FakeMedicalConversationRepository : ConversationRepository {
 
     override fun getAllConversations(): Flow<List<Conversation>> = conversations
 
+    override fun searchConversations(query: String): Flow<List<Conversation>> =
+        flow {
+            conversations.collect { list ->
+                val q = query.lowercase()
+                emit(list.filter { c ->
+                    c.title.lowercase().contains(q) ||
+                        allMessages.value.any { m -> m.conversationId == c.id && m.content.lowercase().contains(q) }
+                })
+            }
+        }
+
+    override suspend fun setPinned(id: String, pinned: Boolean) {
+        conversations.value = conversations.value.map { if (it.id == id) it.copy(isPinned = pinned) else it }
+    }
+
+    override suspend fun setArchived(id: String, archived: Boolean) {
+        conversations.value = conversations.value.map { if (it.id == id) it.copy(isArchived = archived) else it }
+    }
+
+    override suspend fun setFolder(id: String, folderName: String?) {
+        conversations.value = conversations.value.map { if (it.id == id) it.copy(folderName = folderName) else it }
+    }
+
     override suspend fun getConversationById(id: String): Conversation? =
         conversations.value.find { it.id == id }
 

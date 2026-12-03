@@ -706,29 +706,40 @@ private fun ModelCard(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(model.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = model.name,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             if (isLoaded) {
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = Color(0xFF10B981)
                                 ) {
                                     Text(
-                                        "🟢 IN RAM",
+                                        "IN RAM",
                                         color = Color.White,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                             }
+                            Text(
+                                "${model.quantization} • ${formatBytes(model.sizeBytes)} • ${model.threads}T • ${model.contextLength.coerceAtMost(4096)} ctx",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
-                        Text(
-                            "${model.quantization} • ${formatBytes(model.sizeBytes)} • ${model.threads}T • ${model.contextLength} ctx",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
                     }
                 }
 
@@ -1034,8 +1045,13 @@ fun ModelConfigScreen(
     var systemPrompt by remember(model) { mutableStateOf(extendedConfig.systemPrompt ?: "") }
     var outputFormat by remember(model) { mutableStateOf(extendedConfig.outputFormat) }
     var jsonSchema by remember(model) { mutableStateOf(extendedConfig.jsonSchema ?: "") }
-    var threads by remember(model) { mutableIntStateOf((model?.threads ?: state.cpuTopology.recommendedInferenceThreads).coerceIn(1, 4)) }
-    var contextLength by remember(model) { mutableIntStateOf((model?.contextLength ?: 2048).coerceIn(512, 3840)) }
+    var threads by remember(model) {
+        mutableIntStateOf(
+            (model?.threads ?: state.cpuTopology.recommendedInferenceThreads)
+                .coerceIn(1, state.cpuTopology.totalCores.coerceAtLeast(8))
+        )
+    }
+    var contextLength by remember(model) { mutableIntStateOf((model?.contextLength ?: 2048).coerceIn(512, 8192)) }
     var maxTokens by remember(model) { mutableIntStateOf(extendedConfig.maxTokens) }
     var temperature by remember(model) { mutableFloatStateOf(model?.temperature ?: 0.7f) }
     var topP by remember(model) { mutableFloatStateOf(model?.topP ?: 0.9f) }

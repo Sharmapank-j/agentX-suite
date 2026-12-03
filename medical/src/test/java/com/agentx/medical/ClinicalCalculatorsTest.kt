@@ -213,4 +213,28 @@ class ClinicalCalculatorsTest {
         val unkResult = executor.execute("tool_clinical_calc", """{"calculation":"unsupported_formula"}""")
         assertFalse(unkResult.isSuccess)
     }
+
+    @Test
+    fun testAllFourteenCalculatorsIncludeEvidenceReferences() {
+        val outputs = listOf(
+            CockcroftGaultCalculator.calculate(60, 72.0, 1.0, "M"),
+            EgfrCalculator.calculate(40, "M", 0.9),
+            AnionGapCalculator.calculate(140.0, 98.0, 10.0),
+            CorrectedCalciumCalculator.calculate(7.6, 2.0),
+            Cha2ds2VascCalculator.calculate(false, true, 68, false, false, false, "M"),
+            HasBledCalculator.calculate(true, false, false, false, false, false, true, false, false),
+            CorrectedSodiumCalculator.calculate(128.0, 600.0),
+            SerumOsmolalityCalculator.calculate(140.0, 180.0, 28.0, 320.0),
+            QtcCalculator.calculate(420.0, 70, false),
+            WellsDvtCalculator.calculate(true, false, false, true, false, false, false, false, false, false),
+            WellsPeCalculator.calculate(true, true, false, false, false, false, false),
+            Curb65Calculator.calculate(false, true, false, false, true),
+            ApgarCalculator.calculate(2, 2, 2, 2, 2),
+            BmiBsaCalculator.calculate(180.0, 81.0)
+        )
+        assertEquals(14, outputs.size)
+        outputs.forEach { output ->
+            assertTrue("Expected Evidence Reference citation in output:\n$output", output.contains("Evidence Reference:"))
+        }
+    }
 }

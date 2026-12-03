@@ -69,4 +69,44 @@ class LocalModelServerEngineTest {
         assertTrue(engine.setCpuThreads(total + 50))
         assertEquals(total, engine.cpuThreads)
     }
+
+    @Test fun stopGenerationIsSafeWhenNoModelLoaded() = runTest {
+        val engine = LocalModelServerEngine()
+        engine.stopGeneration()
+        assertEquals(com.agentx.admin.models.LocalModelStatus.NOT_LOADED, engine.status)
+    }
+
+    @Test fun setEngineOptionsUpdatesFlagsAndClampsRanges() = runTest {
+        val engine = LocalModelServerEngine()
+        assertTrue(engine.flashAttentionEnabled)
+        assertTrue(engine.kvQuantQ8Enabled)
+        assertEquals(4096, engine.defaultContextLength)
+        assertEquals(0.05f, engine.defaultMinP, 0.0001f)
+
+        assertTrue(
+            engine.setEngineOptions(
+                flashAttention = false,
+                kvQuantQ8 = false,
+                contextLength = 32768,
+                minP = 0.9f
+            )
+        )
+        assertFalse(engine.flashAttentionEnabled)
+        assertFalse(engine.kvQuantQ8Enabled)
+        assertEquals(8192, engine.defaultContextLength)
+        assertEquals(0.5f, engine.defaultMinP, 0.0001f)
+
+        assertTrue(
+            engine.setEngineOptions(
+                flashAttention = true,
+                kvQuantQ8 = true,
+                contextLength = 256,
+                minP = -0.2f
+            )
+        )
+        assertTrue(engine.flashAttentionEnabled)
+        assertTrue(engine.kvQuantQ8Enabled)
+        assertEquals(1024, engine.defaultContextLength)
+        assertEquals(0.0f, engine.defaultMinP, 0.0001f)
+    }
 }

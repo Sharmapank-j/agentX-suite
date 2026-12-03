@@ -17,11 +17,15 @@ class LlamaCppEngine : InferenceEngine {
     private val handle = AtomicLong(0L)
     private val cancelled = AtomicBoolean(false)
     private val loadMutex = Mutex()
+    @Volatile private var loadedSignature: String? = null
     @Volatile private var status = ModelStatus(ModelLifecycleState.NOT_LOADED)
 
     override suspend fun loadModel(config: ModelConfig) = withContext(Dispatchers.IO) {
         loadMutex.withLock {
-            if (handle.get() != 0L && status.activeModelId == config.modelId &&
+            val targetContext = minOf(config.contextLength, 8192).coerceAtLeast(512)
+            val targetThreads = config.threads.coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+            val sig = "${config.modelId}|${config.modelPath}|$targetContext|$targetThreads|${config.gpuLayers}|${config.flashAttention}|${config.kvQuantQ8}"
+            if (handle.get() != 0L && loadedSignature == sig &&
                 (status.state == ModelLifecycleState.LOADED || status.state == ModelLifecycleState.GENERATING)) {
                 return@withLock
             }
@@ -33,16 +37,27 @@ class LlamaCppEngine : InferenceEngine {
                     "Choose a readable local .gguf model file: ${config.modelPath}"
                 }
                 unloadModelInternal()
-                val targetContext = minOf(config.contextLength, 3840).coerceAtLeast(512)
-                val targetThreads = config.threads.coerceIn(1, 4)
-                val loaded = LlamaCppNativeBridge.nativeLoadModel(
-                    file.absolutePath, targetContext, targetThreads, config.gpuLayers.coerceAtLeast(0)
+                val loaded = LlamaCppNativeBridge.nativeLoadModelWithOptions(
+                    modelPath = file.absolutePath,
+                    contextLength = targetContext,
+                    nThreads = targetThreads,
+                    gpuLayers = config.gpuLayers,
+                    flashAttention = config.flashAttention,
+                    kvQuantQ8 = config.kvQuantQ8,
+                    warmup = config.warmupOnLoad
                 )
                 check(loaded != 0L) { "llama.cpp failed to load the GGUF model. Check RAM, file integrity, and model architecture." }
                 handle.set(loaded)
+                loadedSignature = sig
+                val banner = try { LlamaCppNativeBridge.nativeGetEngineBanner() } catch (_: Throwable) { "" }
+                val gpuSupported = try { LlamaCppNativeBridge.nativeIsGpuOffloadSupported() } catch (_: Throwable) { false }
                 status = ModelStatus(
-                    ModelLifecycleState.LOADED, config.modelId, file.name,
-                    LlamaCppNativeBridge.nativeGetMemoryUsage(loaded)
+                    state = ModelLifecycleState.LOADED,
+                    activeModelId = config.modelId,
+                    activeModelName = file.name,
+                    memoryUsageBytes = LlamaCppNativeBridge.nativeGetMemoryUsage(loaded),
+                    engineBanner = banner,
+                    gpuOffloadSupported = gpuSupported
                 )
             } catch (error: Throwable) {
                 status = ModelStatus(ModelLifecycleState.ERROR, config.modelId, errorMessage = error.message)
@@ -64,6 +79,7 @@ class LlamaCppEngine : InferenceEngine {
         cancelled.set(false)
         status = status.copy(state = ModelLifecycleState.GENERATING)
         val started = System.currentTimeMillis()
+        var firstTokenTime = 0L
         var count = 0
         val wakeLock = appContext?.let { ctx ->
             try {
@@ -76,36 +92,81 @@ class LlamaCppEngine : InferenceEngine {
         }
         try {
             count = withContext(Dispatchers.IO) {
-                LlamaCppNativeBridge.nativeGenerate(
+                val cb = LlamaCppNativeBridge.TokenCallback { token ->
+                    if (cancelled.get()) {
+                        false
+                    } else {
+                        if (firstTokenTime == 0L) {
+                            firstTokenTime = System.currentTimeMillis()
+                        }
+                        val res = trySend(GenerationEvent.Token(token))
+                        if (res.isFailure) {
+                            android.util.Log.w("LlamaCppEngine", "trySend failed for token: '$token'")
+                        }
+                        !cancelled.get()
+                    }
+                }
+                if (!request.grammar.isNullOrBlank()) {
+                    LlamaCppNativeBridge.nativeGenerateWithGrammar(
+                        contextHandle = nativeHandle,
+                        systemPrompt = request.systemPrompt,
+                        userPrompt = request.prompt,
+                        maxTokens = request.maxTokens.coerceIn(1, 8192),
+                        temperature = request.temperature.coerceIn(0f, 2f),
+                        topP = request.topP.coerceIn(0.01f, 1.0f),
+                        topK = request.topK.coerceAtLeast(1),
+                        minP = request.minP.coerceIn(0f, 1f),
+                        repetitionPenalty = request.repeatPenalty.coerceAtLeast(1.0f),
+                        seed = request.seed,
+                        stopSequences = if (request.stopSequences.isNotEmpty()) request.stopSequences.toTypedArray() else null,
+                        grammar = request.grammar,
+                        callback = cb
+                    )
+                } else {
+                    LlamaCppNativeBridge.nativeGenerateWithSampling(
                     contextHandle = nativeHandle,
                     systemPrompt = request.systemPrompt,
                     userPrompt = request.prompt,
-                    maxTokens = request.maxTokens.coerceIn(1, 4096),
+                    maxTokens = request.maxTokens.coerceIn(1, 8192),
                     temperature = request.temperature.coerceIn(0f, 2f),
                     topP = request.topP.coerceIn(0.01f, 1.0f),
                     topK = request.topK.coerceAtLeast(1),
+                    minP = request.minP.coerceIn(0f, 1.0f),
                     repetitionPenalty = request.repeatPenalty.coerceAtLeast(1.0f),
                     seed = request.seed,
                     stopSequences = if (request.stopSequences.isNotEmpty()) request.stopSequences.toTypedArray() else null,
-                    callback = LlamaCppNativeBridge.TokenCallback { token ->
-                        if (cancelled.get()) {
-                            false
-                        } else {
-                            val res = trySend(GenerationEvent.Token(token))
-                            if (res.isFailure) {
-                                android.util.Log.w("LlamaCppEngine", "trySend failed for token: '$token'")
-                            }
-                            !cancelled.get()
-                        }
-                    }
+                    callback = cb
                 )
+                }
             }
-            android.util.Log.i("LlamaCppEngine", "nativeGenerate returned count=$count, cancelled=${cancelled.get()}")
+            android.util.Log.i("LlamaCppEngine", "nativeGenerateWithSampling returned count=$count, cancelled=${cancelled.get()}")
             if (count < 0) throw IllegalStateException("llama.cpp failed during prompt evaluation or token generation.")
             if (!cancelled.get()) {
+                val durationMs = System.currentTimeMillis() - started
+                val statsArr = try { LlamaCppNativeBridge.nativeGetLastStats(nativeHandle) } catch (_: Throwable) { LongArray(0) }
+                val promptTokens = statsArr.getOrNull(0)?.toInt()?.coerceAtLeast(0) ?: 0
+                val cachedTokens = statsArr.getOrNull(1)?.toInt()?.coerceAtLeast(0) ?: 0
+                val prefillMs = statsArr.getOrNull(2)?.coerceAtLeast(0L) ?: 0L
+                val decodeMs = statsArr.getOrNull(3)?.coerceAtLeast(0L) ?: 0L
+                val generatedTokens = statsArr.getOrNull(4)?.toInt()?.coerceAtLeast(count) ?: count
+                val ttft = when {
+                    firstTokenTime > 0L -> firstTokenTime - started
+                    prefillMs > 0L -> prefillMs
+                    else -> durationMs
+                }
+                val rateWindowMs = decodeMs.takeIf { it > 0L } ?: durationMs.coerceAtLeast(1L)
+                val tokPerSec = if (rateWindowMs > 0L) (generatedTokens * 1000.0) / rateWindowMs else 0.0
                 android.util.Log.i("LlamaCppEngine", "sending GenerationEvent.Finished")
                 send(GenerationEvent.Finished(
-                    count, 0, count, System.currentTimeMillis() - started
+                    totalTokens = promptTokens + generatedTokens,
+                    promptTokens = promptTokens,
+                    completionTokens = generatedTokens,
+                    durationMs = durationMs,
+                    tokensPerSecond = tokPerSec,
+                    ttftMs = ttft,
+                    cachedPromptTokens = cachedTokens,
+                    prefillMs = prefillMs,
+                    decodeMs = decodeMs
                 ))
                 android.util.Log.i("LlamaCppEngine", "GenerationEvent.Finished delivered")
             }
@@ -132,12 +193,23 @@ class LlamaCppEngine : InferenceEngine {
             LlamaCppNativeBridge.nativeCancel(old)
             LlamaCppNativeBridge.nativeFree(old)
         }
+        loadedSignature = null
         status = ModelStatus(ModelLifecycleState.NOT_LOADED)
     }
 
     override suspend fun unloadModel() = withContext(Dispatchers.IO) {
         loadMutex.withLock {
             unloadModelInternal()
+        }
+    }
+
+    override suspend fun computeEmbedding(text: String): FloatArray? = withContext(Dispatchers.IO) {
+        val nativeHandle = handle.get()
+        if (nativeHandle == 0L || text.isBlank()) return@withContext null
+        try {
+            LlamaCppNativeBridge.nativeComputeEmbedding(nativeHandle, text)
+        } catch (_: Throwable) {
+            null
         }
     }
 

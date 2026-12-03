@@ -106,12 +106,15 @@ class PairingManager(
         val cand = _p2pCandidate.value
         val p2pTicket = cand?.let { "udp:${it.publicIp}:${it.publicPort}" }
 
+        val activeApiKey = server.clientManager.apiKeys.value
+            .firstOrNull { !it.isRevoked }?.key ?: "ax-master-serve-key"
+
         val payload = PairingPayload(
             code = code,
             serverName = deviceName,
             localEndpoint = localEp,
             publicEndpoint = wanEp,
-            apiKey = "ax-master-serve-key",
+            apiKey = activeApiKey,
             activeModel = activeModel,
             p2pTicket = p2pTicket
         )

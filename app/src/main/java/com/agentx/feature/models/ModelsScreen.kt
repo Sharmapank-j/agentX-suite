@@ -626,7 +626,7 @@ private fun HardwareProfilerBar(
                 Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.secondary)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    "${cpu.performanceCores}P + ${cpu.efficiencyCores}E Cores",
+                    "${cpu.performanceCores}P+${cpu.efficiencyCores}E • FA/Q8KV",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -639,8 +639,8 @@ private fun HardwareProfilerBar(
 private fun BenchmarkResultCard(benchmark: BenchmarkResult) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF1E1B4B).copy(alpha = 0.35f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6366F1)),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -862,44 +862,55 @@ private fun ModelCard(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(model.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = model.name,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             if (model.supportsVision) {
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = Color(0xFF0284C7)
                                 ) {
                                     Text(
-                                        "👁️ VISION",
+                                        "VISION",
                                         color = Color.White,
                                         fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
                             }
                             if (isLoaded) {
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = Color(0xFF10B981)
                                 ) {
                                     Text(
-                                        "🟢 IN RAM",
+                                        "IN RAM",
                                         color = Color.White,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                             }
+                            Text(
+                                "${model.quantization} • ${formatBytes(model.sizeBytes)} • ${model.threads}T • ${model.contextLength.coerceAtMost(4096)} ctx",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
-                        Text(
-                            "${model.quantization} • ${formatBytes(model.sizeBytes)} • ${model.threads}T • ${model.contextLength} ctx",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
                     }
                 }
 
@@ -1205,8 +1216,13 @@ fun ModelConfigScreen(
     var systemPrompt by remember(model) { mutableStateOf(extendedConfig.systemPrompt ?: "") }
     var outputFormat by remember(model) { mutableStateOf(extendedConfig.outputFormat) }
     var jsonSchema by remember(model) { mutableStateOf(extendedConfig.jsonSchema ?: "") }
-    var threads by remember(model) { mutableIntStateOf((model?.threads ?: state.cpuTopology.recommendedInferenceThreads).coerceIn(1, 4)) }
-    var contextLength by remember(model) { mutableIntStateOf((model?.contextLength ?: 2048).coerceIn(512, 3840)) }
+    var threads by remember(model) {
+        mutableIntStateOf(
+            (model?.threads ?: state.cpuTopology.recommendedInferenceThreads)
+                .coerceIn(1, state.cpuTopology.totalCores.coerceAtLeast(8))
+        )
+    }
+    var contextLength by remember(model) { mutableIntStateOf((model?.contextLength ?: 2048).coerceIn(512, 8192)) }
     var maxTokens by remember(model) { mutableIntStateOf(extendedConfig.maxTokens) }
     var temperature by remember(model) { mutableFloatStateOf(model?.temperature ?: 0.7f) }
     var topP by remember(model) { mutableFloatStateOf(model?.topP ?: 0.9f) }

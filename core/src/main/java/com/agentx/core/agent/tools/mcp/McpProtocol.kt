@@ -6,8 +6,36 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Model Context Protocol (MCP) Standard JSON-RPC 2.0 Data Models.
- * Compatible with the Model Context Protocol Specification.
+ * Compatible with the Model Context Protocol Specification (2024-11-05 through 2025-06-18).
  */
+object McpProtocolConstants {
+    const val LATEST_PROTOCOL_VERSION = "2025-06-18"
+    val SUPPORTED_PROTOCOL_VERSIONS = listOf("2025-06-18", "2025-03-26", "2024-11-05")
+}
+
+@Serializable
+data class McpServerEndpointConfig(
+    val name: String,
+    val endpointUrl: String,
+    val authToken: String? = null,
+    val autoUpdate: Boolean = true
+)
+
+@Serializable
+data class McpSyncEvent(
+    val serverName: String,
+    val previousRevision: Int,
+    val newRevision: Int,
+    val summary: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class McpNotification(
+    val jsonrpc: String = "2.0",
+    val method: String,
+    val params: JsonObject? = null
+)
 
 @Serializable
 data class McpRequest(

@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
         ExecutionEntity::class,
         MemoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AgentXDatabase : RoomDatabase() {
@@ -58,6 +58,13 @@ abstract class AgentXDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AgentXDatabase? = null
 
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN folder_name TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AgentXDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -65,6 +72,7 @@ abstract class AgentXDatabase : RoomDatabase() {
                     AgentXDatabase::class.java,
                     "agentx_database.db"
                 )
+                    .addMigrations(MIGRATION_3_4)
                     .addCallback(DatabaseCallback())
                     .fallbackToDestructiveMigration()
                     .build()

@@ -43,6 +43,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -78,6 +79,16 @@ class KtorAgentXServer(
 ) {
     private var engine: ApplicationEngine? = null
     private var servingMode: ServingMode = ServingMode.LOCAL_MODEL
+    private val mcpHandler by lazy {
+        ServeMcpHandler(
+            localEngine = localEngine,
+            cloudGateway = cloudGateway,
+            thermalManager = thermalManager,
+            otaRegistry = otaRegistry,
+            servingModeProvider = { servingMode },
+            telemetryProvider = { _telemetry.value }
+        )
+    }
 
     private val _telemetry = MutableStateFlow(
         ServerTelemetry(
@@ -87,7 +98,15 @@ class KtorAgentXServer(
             localModelStatus = localEngine.status,
             localMemoryUsageMb = localEngine.activeModel.memoryFootprintMb,
             activeCloudModel = cloudGateway.activeModelName,
-            isCloudConnected = cloudGateway.isConfigured
+            isCloudConnected = cloudGateway.isConfigured,
+            flashAttentionEnabled = localEngine.flashAttentionEnabled,
+            kvQuantQ8Enabled = localEngine.kvQuantQ8Enabled,
+            gpuOffloadEnabled = localEngine.gpuOffloadEnabled,
+            gpuLayers = localEngine.gpuLayers,
+            gpuOffloadSupported = localEngine.isGpuOffloadSupported,
+            minP = localEngine.defaultMinP,
+            contextLength = localEngine.defaultContextLength,
+            engineBanner = localEngine.engineBanner
         )
     )
     val telemetry: StateFlow<ServerTelemetry> = _telemetry.asStateFlow()
@@ -140,6 +159,42 @@ class KtorAgentXServer(
         )
     }
 
+    suspend fun updateEngineOptions(
+        flashAttention: Boolean = localEngine.flashAttentionEnabled,
+        kvQuantQ8: Boolean = localEngine.kvQuantQ8Enabled,
+        contextLength: Int = localEngine.defaultContextLength,
+        minP: Float = localEngine.defaultMinP,
+        gpuOffloadEnabled: Boolean = localEngine.gpuOffloadEnabled,
+        gpuLayers: Int = localEngine.gpuLayers
+    ): Boolean {
+        val ok = localEngine.setEngineOptions(
+            flashAttention = flashAttention,
+            kvQuantQ8 = kvQuantQ8,
+            contextLength = contextLength,
+            minP = minP,
+            gpuOffloadEnabled = gpuOffloadEnabled,
+            gpuLayers = gpuLayers
+        )
+        _telemetry.update {
+            it.copy(
+                activeLocalModel = localEngine.activeModel.name,
+                localModelStatus = localEngine.status,
+                localMemoryUsageMb = if (localEngine.status == LocalModelStatus.LOADED || localEngine.status == LocalModelStatus.GENERATING) {
+                    localEngine.activeModel.memoryFootprintMb
+                } else 0L,
+                flashAttentionEnabled = localEngine.flashAttentionEnabled,
+                kvQuantQ8Enabled = localEngine.kvQuantQ8Enabled,
+                gpuOffloadEnabled = localEngine.gpuOffloadEnabled,
+                gpuLayers = localEngine.gpuLayers,
+                gpuOffloadSupported = localEngine.isGpuOffloadSupported,
+                minP = localEngine.defaultMinP,
+                contextLength = localEngine.defaultContextLength,
+                engineBanner = localEngine.engineBanner
+            )
+        }
+        return ok
+    }
+
     suspend fun start(port: Int = 8080, enableLan: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         if (_telemetry.value.isRunning) return@withContext true
 
@@ -147,10 +202,7 @@ class KtorAgentXServer(
             // Section H: Default to localhost (127.0.0.1); bind 0.0.0.0 when LAN is approved
             val bindHost = if (enableLan) "0.0.0.0" else "127.0.0.1"
 
-            engine = embeddedServer(CIO, port = port, host = bindHost) {
-                configurePlugins()
-                configureRoutes()
-            }
+            engine = buildCioEngine(port = port, bindHost = bindHost)
 
             engine?.start(wait = false)
 
@@ -183,6 +235,12 @@ class KtorAgentXServer(
         }
     }
 
+    private fun buildCioEngine(port: Int, bindHost: String): ApplicationEngine =
+        embeddedServer(CIO, port = port, host = bindHost) {
+            configurePlugins()
+            configureRoutes()
+        }
+
     suspend fun stop() = withContext(Dispatchers.IO) {
         try {
             engine?.stop(1000, 2000)
@@ -207,6 +265,8 @@ class KtorAgentXServer(
             allowHeader(HttpHeaders.Accept)
             allowHeader("X-API-Key")
             allowHeader("X-Forwarded-For")
+            allowHeader("Mcp-Session-Id")
+            exposeHeader("Mcp-Session-Id")
             maxAgeInSeconds = 3600
             anyHost()
         }
@@ -262,6 +322,13 @@ class KtorAgentXServer(
             get("/v1/agents") { handleAgentsList(this) }
             post("/v1/agents/execute") { handleAgentExecute(this) }
 
+            // Model Context Protocol (MCP JSON-RPC 2.0 & Auto-Upgrade Manifest)
+            post("/mcp") { handleMcpRpc(this) }
+            post("/v1/mcp") { handleMcpRpc(this) }
+            get("/mcp/manifest") {
+                call.respondText(mcpHandler.buildManifestJson(), ContentType.Application.Json)
+            }
+
             // Clinical Endpoints
             get("/api/v1/clinical/consult") {
                 call.respondText(
@@ -287,12 +354,12 @@ class KtorAgentXServer(
             {
               "status": "online",
               "server": "AgentX Serve Edge Gateway Hub (Ktor CIO)",
-              "version": "1.0.0",
+              "version": "1.1.1",
               "uptimeSeconds": $uptimeSec,
               "servingMode": "${servingMode.name}",
               "activeLocalModel": "${localEngine.activeModel.name}",
               "localModelStatus": "${localEngine.status.name}",
-              "localMemoryUsageMb": ${if (localEngine.status == LocalModelStatus.LOADED) localEngine.activeModel.memoryFootprintMb else 0},
+              "localMemoryUsageMb": ${if (localEngine.status == LocalModelStatus.LOADED || localEngine.status == LocalModelStatus.GENERATING) localEngine.activeModel.memoryFootprintMb else 0},
               "activeCloudModel": "${cloudGateway.activeModelName}",
               "isCloudConnected": ${cloudGateway.isConfigured},
               "requestsServed": ${_telemetry.value.requestsServed},
@@ -307,6 +374,18 @@ class KtorAgentXServer(
                 "isCharging": $isCharging,
                 "temperatureCelsius": $tempC,
                 "thermalStatus": "$thermalStatus"
+              },
+              "engineOptimization": {
+                "flashAttention": ${localEngine.flashAttentionEnabled},
+                "kvQuantQ8": ${localEngine.kvQuantQ8Enabled},
+                "gpuOffload": ${localEngine.gpuOffloadEnabled},
+                "gpuLayers": ${localEngine.gpuLayers},
+                "gpuSupported": ${localEngine.isGpuOffloadSupported},
+                "contextLength": ${localEngine.defaultContextLength},
+                "minP": ${localEngine.defaultMinP},
+                "lastTokensPerSec": ${String.format(java.util.Locale.US, "%.2f", _telemetry.value.lastTokensPerSec)},
+                "lastKvCacheHitPct": ${_telemetry.value.lastKvCacheHitPct},
+                "banner": "${localEngine.engineBanner.replace("\"", "'")}"
               }
             }
         """.trimIndent()
@@ -377,9 +456,17 @@ class KtorAgentXServer(
     private suspend fun handleAspProfile(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
         val call = pipelineContext.call
         val thermal = thermalManager?.refresh()
+        val memPair = runCatching {
+            val lines = java.io.File("/proc/meminfo").readLines()
+            val totalKb = lines.firstOrNull { it.startsWith("MemTotal:") }
+                ?.replace(Regex("[^0-9]"), "")?.toLongOrNull() ?: 0L
+            val availKb = lines.firstOrNull { it.startsWith("MemAvailable:") }
+                ?.replace(Regex("[^0-9]"), "")?.toLongOrNull() ?: 0L
+            if (totalKb > 0L) (totalKb / 1024L) to (availKb / 1024L) else null
+        }.getOrNull()
         val runtime = Runtime.getRuntime()
-        val freeMemoryMb = (runtime.freeMemory() + (runtime.maxMemory() - runtime.totalMemory())) / (1024 * 1024)
-        val totalMemoryMb = runtime.maxMemory() / (1024 * 1024)
+        val totalMemoryMb = memPair?.first ?: (runtime.maxMemory() / (1024 * 1024))
+        val freeMemoryMb = memPair?.second ?: ((runtime.freeMemory() + (runtime.maxMemory() - runtime.totalMemory())) / (1024 * 1024))
 
         val profile = AspDeviceProfile(
             nodeId = "agentx-serve-${Build.MODEL.replace(" ", "-")}",
@@ -388,7 +475,11 @@ class KtorAgentXServer(
             osVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             totalRamMb = totalMemoryMb,
             availableRamMb = freeMemoryMb,
-            computeBackend = AspComputeBackend.CPU_NEON,
+            computeBackend = if (localEngine.gpuOffloadEnabled && localEngine.isGpuOffloadSupported) {
+                AspComputeBackend.OPENCL
+            } else {
+                AspComputeBackend.CPU_NEON
+            },
             batteryPercent = thermal?.batteryPct ?: 90,
             isCharging = thermal?.isCharging ?: true,
             isThermalThrottling = (thermal?.status?.extraDelayMs ?: 0L) > 50L,
@@ -402,7 +493,7 @@ class KtorAgentXServer(
                     contextLength = m.contextWindow,
                     isLoaded = m.isLoaded,
                     memoryUsageMb = m.memoryFootprintMb,
-                    tokensPerSecond = 50.0f
+                    tokensPerSecond = 0.0f
                 )
             }
         )
@@ -507,6 +598,12 @@ class KtorAgentXServer(
         val modelRequested = json["model"]?.jsonPrimitive?.content ?: localEngine.activeModel.id
         val stream = json["stream"]?.jsonPrimitive?.booleanOrNull ?: true
         val maxTokens = json["max_tokens"]?.jsonPrimitive?.intOrNull ?: 2048
+        val temperature = json["temperature"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.7f
+        val topP = json["top_p"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceIn(0.01f, 1.0f) ?: 0.9f
+        val topK = json["top_k"]?.jsonPrimitive?.intOrNull?.coerceAtLeast(1) ?: 40
+        val minP = json["min_p"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceIn(0f, 1.0f) ?: localEngine.defaultMinP
+        val repeatPenalty = json["repeat_penalty"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceAtLeast(1.0f) ?: 1.1f
+        val seed = json["seed"]?.jsonPrimitive?.intOrNull ?: 0
         val messages = json["messages"]?.jsonArray
 
         val promptBuilder = StringBuilder()
@@ -537,7 +634,7 @@ class KtorAgentXServer(
         val isCloudMode = servingMode == ServingMode.CLOUD_GATEWAY
         val isHybrid = servingMode == ServingMode.HYBRID
 
-        if ((isLocalMode || isHybrid) && localEngine.status != LocalModelStatus.LOADED) {
+        if ((isLocalMode || isHybrid) && localEngine.status == LocalModelStatus.NOT_LOADED) {
             val candidate = localEngine.allAvailableModels.firstOrNull {
                 it.filePath != null && (it.id == modelRequested || it.name == modelRequested || it.filePath == modelRequested)
             } ?: localEngine.allAvailableModels.firstOrNull { it.filePath != null }
@@ -546,7 +643,8 @@ class KtorAgentXServer(
             }
         }
 
-        val useLocal = (isLocalMode || isHybrid) && localEngine.status == LocalModelStatus.LOADED && (requestImageBase64 == null || localEngine.activeModel.supportsVision)
+        val isLocalReadyOrGenerating = (localEngine.status == LocalModelStatus.LOADED || localEngine.status == LocalModelStatus.GENERATING)
+        val useLocal = (isLocalMode || isHybrid) && isLocalReadyOrGenerating && (requestImageBase64 == null || localEngine.activeModel.supportsVision)
         val useCloud = !useLocal && (isCloudMode || isHybrid) && cloudGateway.isConfigured
 
         // No backend available — return a clear HTTP 503 before opening SSE writer
@@ -578,7 +676,18 @@ class KtorAgentXServer(
                 val writer = this
 
                 val tokenFlow = if (useLocal) {
-                    localEngine.generateCompletionStream(prompt, systemPrompt, maxTokens = maxTokens, imageBase64 = requestImageBase64)
+                    localEngine.generateCompletionStream(
+                        prompt = prompt,
+                        systemPrompt = systemPrompt,
+                        temperature = temperature,
+                        maxTokens = maxTokens,
+                        imageBase64 = requestImageBase64,
+                        topP = topP,
+                        topK = topK,
+                        minP = minP,
+                        repetitionPenalty = repeatPenalty,
+                        seed = seed
+                    )
                 } else {
                     cloudGateway.generateChatCompletionStream(
                         prompt = prompt,
@@ -620,23 +729,47 @@ class KtorAgentXServer(
                     }
                 }
 
-                // Final EOS chunk
-                val finalChunk = """{"id":"$completionId","object":"chat.completion.chunk","created":$createdEpoch,"model":"$modelRequested","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"""
+                val stats = if (useLocal) localEngine.lastStats else null
+                val promptToks = stats?.promptTokens?.takeIf { it > 0 } ?: (prompt.length / 4)
+                val cachedToks = stats?.cachedPromptTokens ?: 0
+                val compToks = stats?.generatedTokens?.takeIf { it > 0 } ?: totalTokensEmitted
+                val kvHitPct = stats?.kvCacheHitPercent ?: 0
+                val decTps = stats?.decodeTokensPerSecond ?: 0.0
+
+                // Final EOS chunk with optional OpenAI usage + native runtime timings
+                val finalChunk = """{"id":"$completionId","object":"chat.completion.chunk","created":$createdEpoch,"model":"$modelRequested","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":$promptToks,"cached_tokens":$cachedToks,"completion_tokens":$compToks,"total_tokens":${promptToks + compToks}},"timings":{"prefill_ms":${stats?.prefillMs ?: 0L},"decode_ms":${stats?.decodeMs ?: 0L},"predicted_per_second":${String.format(java.util.Locale.US, "%.2f", decTps)},"kv_cache_hit_percent":$kvHitPct}}"""
                 writer.write("data: $finalChunk\n\n")
                 writer.write("data: [DONE]\n\n")
                 writer.flush()
 
-                _telemetry.value = _telemetry.value.copy(
-                    requestsServed = _telemetry.value.requestsServed + 1,
-                    tokensEmitted = _telemetry.value.tokensEmitted + totalTokensEmitted
-                )
+                _telemetry.update {
+                    it.copy(
+                        requestsServed = it.requestsServed + 1,
+                        tokensEmitted = it.tokensEmitted + compToks,
+                        lastTokensPerSec = decTps,
+                        lastKvCacheHitPct = kvHitPct,
+                        lastTtftMs = stats?.prefillMs ?: 0L,
+                        engineBanner = localEngine.engineBanner
+                    )
+                }
                 clientManager.logTraffic(clientIp, "POST", "/v1/chat/completions", 200, System.currentTimeMillis() - startTime, totalTokensEmitted)
             }
         } else {
             // Synchronous Response
             val fullText = try {
                 if (useLocal) {
-                    localEngine.generateCompletionSync(prompt, systemPrompt, maxTokens = maxTokens, imageBase64 = requestImageBase64)
+                    localEngine.generateCompletionSync(
+                        prompt = prompt,
+                        systemPrompt = systemPrompt,
+                        temperature = temperature,
+                        maxTokens = maxTokens,
+                        imageBase64 = requestImageBase64,
+                        topP = topP,
+                        topK = topK,
+                        minP = minP,
+                        repetitionPenalty = repeatPenalty,
+                        seed = seed
+                    )
                 } else {
                     cloudGateway.generateChatCompletion(prompt, systemPrompt, maxTokens = maxTokens)
                 }
@@ -662,6 +795,13 @@ class KtorAgentXServer(
                 }
             }
 
+            val stats = if (useLocal) localEngine.lastStats else null
+            val promptToks = stats?.promptTokens?.takeIf { it > 0 } ?: (prompt.length / 4)
+            val cachedToks = stats?.cachedPromptTokens ?: 0
+            val compToks = stats?.generatedTokens?.takeIf { it > 0 } ?: (fullText.length / 4)
+            val decTps = stats?.decodeTokensPerSecond ?: 0.0
+            val kvHitPct = stats?.kvCacheHitPercent ?: 0
+
             val responsePayload = """
                 {
                   "id": "$completionId",
@@ -679,18 +819,29 @@ class KtorAgentXServer(
                     }
                   ],
                   "usage": {
-                    "prompt_tokens": ${prompt.length / 4},
-                    "completion_tokens": ${fullText.length / 4},
-                    "total_tokens": ${(prompt.length + fullText.length) / 4}
+                    "prompt_tokens": $promptToks,
+                    "cached_tokens": $cachedToks,
+                    "completion_tokens": $compToks,
+                    "total_tokens": ${promptToks + compToks}
+                  },
+                  "timings": {
+                    "prefill_ms": ${stats?.prefillMs ?: 0L},
+                    "decode_ms": ${stats?.decodeMs ?: 0L},
+                    "predicted_per_second": ${String.format(java.util.Locale.US, "%.2f", decTps)},
+                    "kv_cache_hit_percent": $kvHitPct
                   }
                 }
             """.trimIndent()
 
             _telemetry.value = _telemetry.value.copy(
                 requestsServed = _telemetry.value.requestsServed + 1,
-                tokensEmitted = _telemetry.value.tokensEmitted + (fullText.length / 4)
+                tokensEmitted = _telemetry.value.tokensEmitted + compToks,
+                lastTokensPerSec = decTps,
+                lastKvCacheHitPct = kvHitPct,
+                lastTtftMs = stats?.prefillMs ?: 0L,
+                engineBanner = localEngine.engineBanner
             )
-            clientManager.logTraffic(clientIp, "POST", "/v1/chat/completions", 200, System.currentTimeMillis() - startTime, fullText.length / 4)
+            clientManager.logTraffic(clientIp, "POST", "/v1/chat/completions", 200, System.currentTimeMillis() - startTime, compToks)
             call.respondText(responsePayload, ContentType.Application.Json)
         }
     }
@@ -722,13 +873,113 @@ class KtorAgentXServer(
         return Pair(contentElement.toString(), null)
     }
 
+    private suspend fun authenticateBearerOrApiKey(
+        call: io.ktor.server.application.ApplicationCall,
+        endpoint: String,
+        startTime: Long
+    ): String? {
+        val clientIp = call.request.header("X-Forwarded-For") ?: "127.0.0.1"
+        val authHeader = call.request.header(HttpHeaders.Authorization)
+            ?: call.request.header("X-API-Key")
+        if (!clientManager.isKeyValid(authHeader, clientIp)) {
+            clientManager.logTraffic(clientIp, "POST", endpoint, 401, System.currentTimeMillis() - startTime, 0)
+            call.respondText(
+                "{\"error\":{\"message\":\"Unauthorized. Invalid or missing Bearer API key.\",\"type\":\"invalid_request_error\",\"code\":\"unauthorized\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.Unauthorized
+            )
+            return null
+        }
+        return clientIp
+    }
+
     private suspend fun handleEmbeddings(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
         val call = pipelineContext.call
-        call.respondText(
-            """{"error":{"message":"Embeddings are unavailable because no real embedding model is configured.","type":"server_error","code":"embedding_runtime_unavailable"}}""",
-            ContentType.Application.Json,
-            HttpStatusCode.NotImplemented
-        )
+        val startTime = System.currentTimeMillis()
+        val clientIp = authenticateBearerOrApiKey(call, "/v1/embeddings", startTime) ?: return
+
+        val bodyText = call.receiveText()
+        val json = try {
+            Json.parseToJsonElement(bodyText).jsonObject
+        } catch (e: Exception) {
+            call.respondText(
+                "{\"error\":{\"message\":\"Malformed JSON: ${e.message?.replace("\"", "'")}\",\"type\":\"invalid_request_error\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest
+            )
+            return
+        }
+
+        val modelRequested = json["model"]?.jsonPrimitive?.content ?: localEngine.activeModel.id
+        val inputElement = json["input"]
+        val inputs: List<String> = when (inputElement) {
+            is kotlinx.serialization.json.JsonPrimitive -> listOf(inputElement.content)
+            is kotlinx.serialization.json.JsonArray -> inputElement.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+            else -> emptyList()
+        }.filter { it.isNotEmpty() }
+
+        if (inputs.isEmpty()) {
+            call.respondText(
+                "{\"error\":{\"message\":\"Missing or empty 'input' field for /v1/embeddings.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_input\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest
+            )
+            return
+        }
+
+        if (localEngine.status == LocalModelStatus.NOT_LOADED) {
+            val candidate = localEngine.allAvailableModels.firstOrNull {
+                it.filePath != null && (it.id == modelRequested || it.name == modelRequested || it.filePath == modelRequested)
+            } ?: localEngine.allAvailableModels.firstOrNull { it.filePath != null }
+            if (candidate != null) {
+                switchLocalModel(candidate.id)
+            }
+        }
+
+        val localReady = localEngine.status == LocalModelStatus.LOADED || localEngine.status == LocalModelStatus.GENERATING
+        if (!localReady) {
+            call.respondText(
+                "{\"error\":{\"message\":\"Local GGUF model is not loaded. Load a model before calling /v1/embeddings.\",\"type\":\"server_error\",\"code\":\"model_not_loaded\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.ServiceUnavailable
+            )
+            return
+        }
+
+        val vectors = mutableListOf<FloatArray>()
+        for (item in inputs) {
+            val vec = localEngine.computeEmbedding(item)
+            if (vec == null || vec.isEmpty()) {
+                call.respondText(
+                    "{\"error\":{\"message\":\"Active model failed to compute embedding vector.\",\"type\":\"server_error\",\"code\":\"embedding_failed\"}}",
+                    ContentType.Application.Json,
+                    HttpStatusCode.InternalServerError
+                )
+                return
+            }
+            vectors.add(vec)
+        }
+
+        val promptToks = inputs.sumOf { (it.length / 4).coerceAtLeast(1) }
+        val dataJson = vectors.mapIndexed { idx, vec ->
+            val vecStr = vec.joinToString(",") { v -> String.format(java.util.Locale.US, "%.6f", v) }
+            """{"object":"embedding","index":$idx,"embedding":[$vecStr]}"""
+        }.joinToString(",")
+
+        val payload = """
+            {
+              "object": "list",
+              "data": [$dataJson],
+              "model": "${localEngine.activeModel.id}",
+              "usage": {
+                "prompt_tokens": $promptToks,
+                "total_tokens": $promptToks
+              }
+            }
+        """.trimIndent()
+        _telemetry.value = _telemetry.value.copy(requestsServed = _telemetry.value.requestsServed + 1)
+        clientManager.logTraffic(clientIp, "POST", "/v1/embeddings", 200, System.currentTimeMillis() - startTime, 0)
+        call.respondText(payload, ContentType.Application.Json)
     }
 
     private suspend fun handleAgentsList(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
@@ -749,11 +1000,165 @@ class KtorAgentXServer(
 
     private suspend fun handleAgentExecute(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
         val call = pipelineContext.call
-        call.respondText(
-            """{"error":{"message":"Agent execution is unavailable because the production inference runtime is not configured.","type":"server_error","code":"agent_runtime_unavailable"}}""",
-            ContentType.Application.Json,
-            HttpStatusCode.NotImplemented
+        val startTime = System.currentTimeMillis()
+        val clientIp = authenticateBearerOrApiKey(call, "/v1/agents/execute", startTime) ?: return
+
+        val bodyText = call.receiveText()
+        val json = try {
+            Json.parseToJsonElement(bodyText).jsonObject
+        } catch (e: Exception) {
+            call.respondText(
+                "{\"error\":{\"message\":\"Malformed JSON: ${e.message?.replace("\"", "'")}\",\"type\":\"invalid_request_error\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest
+            )
+            return
+        }
+
+        val role = (json["role"]?.jsonPrimitive?.content ?: json["agent"]?.jsonPrimitive?.content ?: "SUPERVISOR").uppercase()
+        val taskPrompt = json["prompt"]?.jsonPrimitive?.content
+            ?: json["task"]?.jsonPrimitive?.content
+            ?: json["input"]?.jsonPrimitive?.content
+            ?: ""
+        if (taskPrompt.isBlank()) {
+            call.respondText(
+                "{\"error\":{\"message\":\"Missing 'prompt' or 'task' in /v1/agents/execute request.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_input\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest
+            )
+            return
+        }
+
+        val maxTokens = json["max_tokens"]?.jsonPrimitive?.intOrNull ?: 1024
+        val temperature = json["temperature"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.5f
+        val topP = json["top_p"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceIn(0.01f, 1.0f) ?: 0.9f
+        val topK = json["top_k"]?.jsonPrimitive?.intOrNull?.coerceAtLeast(1) ?: 40
+        val minP = json["min_p"]?.jsonPrimitive?.content?.toFloatOrNull()?.coerceIn(0f, 1.0f) ?: localEngine.defaultMinP
+        val customSystem = json["system_prompt"]?.jsonPrimitive?.content ?: json["systemPrompt"]?.jsonPrimitive?.content
+        val roleSystemPrompt = customSystem ?: when (role) {
+            "RESEARCHER" -> "You are AgentX RESEARCHER. Gather verifiable facts, cite evidence clearly, and avoid speculation."
+            "SPECIALIST" -> "You are AgentX SPECIALIST. Execute domain-specific analysis cleanly with structured, accurate reasoning."
+            "REVIEWER" -> "You are AgentX REVIEWER. Audit logic, edge cases, safety constraints, and verify accuracy strictly."
+            "SYNTHESIZER" -> "You are AgentX SYNTHESIZER. Consolidate multi-step findings into a concise, cohesive final response."
+            else -> "You are AgentX SUPERVISOR. Decompose the goal step-by-step and produce a clear, actionable solution."
+        }
+
+        val isLocalMode = servingMode == ServingMode.LOCAL_MODEL
+        val isCloudMode = servingMode == ServingMode.CLOUD_GATEWAY
+        val isHybrid = servingMode == ServingMode.HYBRID
+
+        if ((isLocalMode || isHybrid) && localEngine.status == LocalModelStatus.NOT_LOADED) {
+            val candidate = localEngine.allAvailableModels.firstOrNull { it.filePath != null }
+            if (candidate != null) switchLocalModel(candidate.id)
+        }
+
+        val localReady = localEngine.status == LocalModelStatus.LOADED || localEngine.status == LocalModelStatus.GENERATING
+        val useLocal = (isLocalMode || isHybrid) && localReady
+        val useCloud = !useLocal && (isCloudMode || isHybrid) && cloudGateway.isConfigured
+
+        if (!useLocal && !useCloud) {
+            call.respondText(
+                "{\"error\":{\"message\":\"No inference backend is available for agent execution. Load a GGUF model or configure Cloud Gateway.\",\"type\":\"server_error\",\"code\":\"no_inference_backend\"}}",
+                ContentType.Application.Json,
+                HttpStatusCode.ServiceUnavailable
+            )
+            return
+        }
+
+        val outputText = try {
+            suspend fun runStage(promptText: String, sysPrompt: String, stageMaxTokens: Int = maxTokens): String {
+                return if (useLocal) {
+                    localEngine.generateCompletionSync(
+                        prompt = promptText,
+                        systemPrompt = sysPrompt,
+                        temperature = temperature,
+                        maxTokens = stageMaxTokens,
+                        topP = topP,
+                        topK = topK,
+                        minP = minP
+                    )
+                } else {
+                    cloudGateway.generateChatCompletion(promptText, sysPrompt, maxTokens = stageMaxTokens)
+                }
+            }
+
+            val explicitMultiStep = json["multi_step"]?.jsonPrimitive?.booleanOrNull
+            val isComplexGoal = taskPrompt.length >= 80 ||
+                maxTokens > 128 ||
+                Regex("\\b(analyze|compare|research|plan|design|review|audit|architecture|differential)\\b", RegexOption.IGNORE_CASE).containsMatchIn(taskPrompt)
+            val runThreeStage = role == "SUPERVISOR" && customSystem == null &&
+                (explicitMultiStep == true || (explicitMultiStep == null && isComplexGoal))
+
+            if (runThreeStage) {
+                val researchBudget = (maxTokens / 2).coerceIn(64, 384)
+                val reviewBudget = (maxTokens / 3).coerceIn(48, 256)
+                val researchOut = runStage(
+                    "Research and outline key facts and considerations for:\n$taskPrompt",
+                    "You are AgentX RESEARCHER. Provide concise, factual bullet points.",
+                    researchBudget
+                )
+                val reviewOut = runStage(
+                    "Goal:\n$taskPrompt\n\nResearch Draft:\n$researchOut\n\nIdentify any gaps, edge cases, or corrections.",
+                    "You are AgentX REVIEWER. Audit logic and edge cases concisely.",
+                    reviewBudget
+                )
+                val synthOut = runStage(
+                    "Goal:\n$taskPrompt\n\nResearch:\n$researchOut\n\nReview:\n$reviewOut\n\nProduce the final, cohesive answer.",
+                    "You are AgentX SYNTHESIZER. Deliver a clear, well-structured final response.",
+                    maxTokens
+                )
+                "### Multi-Agent Supervisor Pipeline (Researcher -> Reviewer -> Synthesizer)\n\n$synthOut"
+            } else {
+                runStage(taskPrompt, roleSystemPrompt, maxTokens)
+            }
+        } catch (e: Exception) {
+            if (isHybrid && useLocal && cloudGateway.isConfigured) {
+                try {
+                    cloudGateway.generateChatCompletion(taskPrompt, roleSystemPrompt, maxTokens = maxTokens)
+                } catch (ex: Exception) {
+                    call.respondText(
+                        "{\"error\":{\"message\":\"Agent execution failed: ${ex.message?.replace("\"", "'") ?: "unknown"}\",\"type\":\"server_error\"}}",
+                        ContentType.Application.Json,
+                        HttpStatusCode.InternalServerError
+                    )
+                    return
+                }
+            } else {
+                call.respondText(
+                    "{\"error\":{\"message\":\"Agent execution failed: ${e.message?.replace("\"", "'") ?: "unknown"}\",\"type\":\"server_error\"}}",
+                    ContentType.Application.Json,
+                    HttpStatusCode.InternalServerError
+                )
+                return
+            }
+        }
+
+        val stats = if (useLocal) localEngine.lastStats else null
+        val promptToks = stats?.promptTokens?.takeIf { it > 0 } ?: (taskPrompt.length / 4).coerceAtLeast(1)
+        val compToks = stats?.generatedTokens?.takeIf { it > 0 } ?: (outputText.length / 4).coerceAtLeast(1)
+        val execId = "agentexec-${java.util.UUID.randomUUID().toString().take(8)}"
+        val modelUsed = if (useLocal) localEngine.activeModel.id else cloudGateway.activeModelName
+
+        val responseJson = """
+            {
+              "id": "$execId",
+              "role": "$role",
+              "status": "completed",
+              "model": "$modelUsed",
+              "output": ${Json.encodeToString(kotlinx.serialization.serializer(), outputText)},
+              "usage": {
+                "prompt_tokens": $promptToks,
+                "completion_tokens": $compToks,
+                "total_tokens": ${promptToks + compToks}
+              }
+            }
+        """.trimIndent()
+        _telemetry.value = _telemetry.value.copy(
+            requestsServed = _telemetry.value.requestsServed + 1,
+            tokensEmitted = _telemetry.value.tokensEmitted + compToks
         )
+        clientManager.logTraffic(clientIp, "POST", "/v1/agents/execute", 200, System.currentTimeMillis() - startTime, compToks)
+        call.respondText(responseJson, ContentType.Application.Json)
     }
 
     private suspend fun serveWebChatClient(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
@@ -812,7 +1217,7 @@ class KtorAgentXServer(
         val manifest = OtaManifest(
             manifestVersion = 1,
             publishedAtEpochMs = System.currentTimeMillis(),
-            serverVersion = "1.0.0",
+            serverVersion = "1.1.1",
             components = allComponents
         )
 
@@ -867,7 +1272,30 @@ class KtorAgentXServer(
             return
         }
 
-        call.respondText("{\"error\":\"Component '$compId' not found\"}", ContentType.Application.Json, HttpStatusCode.NotFound)
+        call.respondText(
+            "{\"error\":\"Component '$compId' not found\"}",
+            ContentType.Application.Json,
+            HttpStatusCode.NotFound
+        )
+    }
+
+    private suspend fun handleMcpRpc(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
+        val call = pipelineContext.call
+        val startTime = System.currentTimeMillis()
+        val clientIp = authenticateBearerOrApiKey(call, "/mcp", startTime) ?: return
+        val sessionHeader = call.request.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() }
+            ?: "serve-mcp-${clientIp.replace(":", "_")}"
+        call.response.header("Mcp-Session-Id", sessionHeader)
+        val bodyText = runCatching { call.receiveText() }.getOrDefault("")
+        val (statusCode, responseJson) = mcpHandler.handleRpc(bodyText)
+        _telemetry.value = _telemetry.value.copy(requestsServed = _telemetry.value.requestsServed + 1)
+        clientManager.logTraffic(clientIp, "POST", "/mcp", statusCode, System.currentTimeMillis() - startTime, 0)
+        val httpStatus = when (statusCode) {
+            202 -> HttpStatusCode.Accepted
+            400 -> HttpStatusCode.BadRequest
+            else -> HttpStatusCode.OK
+        }
+        call.respondText(responseJson, ContentType.Application.Json, httpStatus)
     }
 
     private suspend fun handleOtaPublish(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {

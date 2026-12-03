@@ -1,4 +1,9 @@
-# AgentX Suite — Comprehensive Codebase Audit & Remediation Master Plan
+# AgentX Suite — Historical Codebase Audit Snapshot (November 2026, Superseded by v1.1.1)
+
+> **⚠️ HISTORICAL SNAPSHOT NOTICE (Reconciled 2026-11-27):**  
+> This document records the **pre-v1.1.0 audit snapshot** when the codebase transitioned from Kotlin stubs to `llama.cpp` + Ktor CIO. All P0 remediation items below (`AirLlmEngine` removal, Ktor CIO migration, real `libagentx_llama.so` execution across `:app`, `:medical`, and `:admin`, Pinggy SSH tunneling, and 207 passing unit tests across 45 suites) are **completed in `v1.1.1`**.  
+> For the current verified state, see [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), [RELEASE_STATUS.md](RELEASE_STATUS.md), and [SECURITY.md](../SECURITY.md).  
+> *(Corrections to notes below: the 14 deterministic calculators do not include MELD — they are Cockcroft-Gault, eGFR CKD-EPI 2021, Anion Gap, Corrected Ca, CHA2DS2-VASc, HAS-BLED, Corrected Na, Osmolality, QTc, Wells DVT, Wells PE, CURB-65, APGAR, and BMI/BSA.)*
 
 > **Document Version:** 2.0.0  
 > **Audited Repository:** `https://github.com/Sharmapank-j/agentX-suite`  

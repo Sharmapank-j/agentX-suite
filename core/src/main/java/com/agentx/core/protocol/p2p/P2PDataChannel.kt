@@ -19,8 +19,10 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Pure-Kotlin WebRTC-style P2P DataChannel over encrypted/authenticated UDP.
- * Provides direct zero-relay device-to-device token streaming across NATs and firewalls.
+ * Experimental Pure-Kotlin UDP P2P DataChannel with STUN reflexive discovery.
+ * Provides direct UDP packet token streaming across NATs when hole-punching succeeds.
+ * Note: Raw UDP transport without DTLS-SRTP encryption; use the HTTPS reverse tunnel
+ * when end-to-end transport encryption is required over public networks.
  */
 class P2PDataChannel(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + Job())

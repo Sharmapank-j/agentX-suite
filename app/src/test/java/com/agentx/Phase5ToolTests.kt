@@ -400,4 +400,12 @@ class ToolArgumentValidatorTest {
         val result = ToolArgumentValidator.validate(dummyTool, "{}")
         assertTrue("Empty object should be valid JSON", result is ValidationResult.Valid)
     }
+
+    @Test
+    fun `MathEvaluator solves full BODMAS expressions deterministically`() {
+        val res = com.agentx.agent.tools.MathEvaluator.evaluate("15 * (4 + 6) / 2")
+        assertTrue("Expected 75 in output, got: $res", res.contains("**75**"))
+        val precedence = com.agentx.agent.tools.MathEvaluator.evaluate("2 + 3 * 4")
+        assertTrue("Expected 14 in output, got: $precedence", precedence.contains("**14**"))
+    }
 }

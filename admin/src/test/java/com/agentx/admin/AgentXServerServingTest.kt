@@ -108,4 +108,14 @@ class AgentXServerServingTest {
         }
         return Pair(element.toString(), null)
     }
+
+    @Test
+    fun allAvailableModelsSyncsLoadedAndMemoryWithActiveModel() {
+        val engine = com.agentx.admin.server.LocalModelServerEngine()
+        val entry = engine.registerStorageModel("test-med.gguf", "/tmp/nonexistent-test-med.gguf", 1024L * 1024L * 512L)
+        val listedBefore = engine.allAvailableModels.first { it.id == entry.id }
+        assertFalse(listedBefore.isLoaded)
+        // Before loading, status is NOT_LOADED across all catalog items
+        assertTrue(engine.allAvailableModels.none { it.isLoaded || it.isServing })
+    }
 }

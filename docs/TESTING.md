@@ -1,22 +1,34 @@
-# AgentX Testing Strategy
+# AgentX Testing Strategy & Verified Coverage (v1.1.1)
 
-## Test Automation Levels
+## 1. JVM Unit Test Suites (`testDebugUnitTest`)
 
-### 1. Unit Tests (`app/src/test/`)
-- **Domain Modeling**: Validates immutability, enum mappings, and default parameters.
-- **Agent Orchestrator Logic**: Validates prompt formulation, task splitting, and supervisor control.
-- **Tool Registry**: Validates tool registration, schema retrieval, and parameter validation.
-- **Execution State Flow**: Tests reactive `StateFlow` updates and task status transitions.
+All 4 Gradle modules contain automated JUnit4 / Coroutines / Turbine unit test suites located under `<module>/src/test/java/`:
 
-### Running Unit Tests
+| Module | Test Directory | Verified Suites | Verified Tests | Scope Covered |
+|---|---|---:|---:|---|
+| `:core` | `core/src/test/java/` | 12 | 50 | `ProviderRouter`, `InferenceScheduler`, `GgufMetadataParser`, `AspProtocol`, `RagEngine`, `LongTermMemory`, `HttpMcpClient`, `OtaComponentSystem`, `SecureCredentialStore` |
+| `:app` | `app/src/test/java/` | 26 | 106 | `ChatViewModel`, multi-agent orchestration, `ToolRuntime`, `ContextManager`, `HuggingFaceDownloader`, `LlamaCppEngine` validation, `CloudModelConfig`, ProGuard serialization |
+| `:medical` | `medical/src/test/java/` | 5 | 41 | 14 deterministic clinical calculators + citations (`ClinicalCalculatorsTest`), 25-cell Style×Depth prompt engine (`MedicalIntelligenceEngineTest`), `MedicalChatViewModel`, `DynamicMedicalKnowledgeManager` |
+| `:admin` | `admin/src/test/java/` | 2 | 10 | `KtorAgentXServer` / Zero-Trust auth / fail-closed 501 routes (`AgentXServerServingTest`), `LocalModelServerEngine` state & CPU thread clamping (`LocalModelServerEngineTest`) |
+| **Total** | | **45** | **207** | **All unit tests executed on JVM** |
+
+### Running All Unit Tests
 ```bash
-./gradlew test
+./gradlew testDebugUnitTest
 ```
 
-### 2. Instrumentation Tests (`app/src/androidTest/`)
-- **Room DAO In-Memory Tests**: Validates entity insertion, cascade deletion, foreign key constraints, and pre-population callbacks.
-- **Compose UI Tests**: Tests navigation graph transitions, drawer interactions, and message submission.
+---
 
-### 3. Native & Hardware Tests (Phases 3+)
-- Real Android device inference verification.
-- Context window strain and RAM footprint validation using Android Profiler.
+## 2. Instrumentation Tests (`androidTest`)
+
+> **Current Status:** No `src/androidTest/` instrumentation suites are currently present in the repository. On-device UI, JNI `libagentx_llama.so` loading, and Ktor serving have instead been verified through ADB device scripts (`scripts/`) and physical-device test runs recorded in `docs/LLAMA_CPP_ANDROID.md` and `assets/device_tests/live_device_test_report.json`.
+
+---
+
+## 3. Physical Device Verification Scripts (`scripts/`)
+
+Device validation scripts (requiring an attached `arm64-v8a` Android device over ADB and a staged `.gguf` file):
+- `scripts/live_device_screen_tester.py`
+- `scripts/verify_offline_inference_and_tools.py`
+- `scripts/verify_ktor_device.py`
+- `scripts/test_installed_builds.py`

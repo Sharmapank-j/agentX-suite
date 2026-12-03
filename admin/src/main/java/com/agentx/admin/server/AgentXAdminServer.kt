@@ -47,6 +47,17 @@ class AgentXAdminServer(
         ktorServer.unloadLocalModel()
     }
 
+    suspend fun updateEngineOptions(
+        flashAttention: Boolean = localEngine.flashAttentionEnabled,
+        kvQuantQ8: Boolean = localEngine.kvQuantQ8Enabled,
+        contextLength: Int = localEngine.defaultContextLength,
+        minP: Float = localEngine.defaultMinP,
+        gpuOffloadEnabled: Boolean = localEngine.gpuOffloadEnabled,
+        gpuLayers: Int = localEngine.gpuLayers
+    ): Boolean {
+        return ktorServer.updateEngineOptions(flashAttention, kvQuantQ8, contextLength, minP, gpuOffloadEnabled, gpuLayers)
+    }
+
     suspend fun start(port: Int = 8080, enableLan: Boolean = true): Boolean {
         return ktorServer.start(port = port, enableLan = enableLan)
     }

@@ -61,18 +61,55 @@ interface ToolExecutor {
 }
 
 class ToolRegistry {
+    private val lock = Any()
     private val tools = mutableMapOf<String, ToolExecutor>()
+    private val toolSources = mutableMapOf<String, String>()
 
-    fun register(executor: ToolExecutor) {
-        tools[executor.definition.name] = executor
+    fun register(executor: ToolExecutor, sourceId: String = "local") {
+        synchronized(lock) {
+            tools[executor.definition.name] = executor
+            toolSources[executor.definition.name] = sourceId
+        }
     }
 
-    fun get(name: String): ToolExecutor? = tools[name]
+    fun replaceToolsForSource(sourceId: String, executors: List<ToolExecutor>): Pair<List<String>, List<String>> {
+        synchronized(lock) {
+            val previousNames = toolSources.filterValues { it == sourceId }.keys.toSet()
+            val nextNames = executors.map { it.definition.name }.toSet()
+            val removed = (previousNames - nextNames).toList().sorted()
+            val added = (nextNames - previousNames).toList().sorted()
 
-    fun getAllDefinitions(): List<ToolDefinition> = tools.values.map { it.definition }
+            previousNames.forEach { name ->
+                tools.remove(name)
+                toolSources.remove(name)
+            }
+            executors.forEach { executor ->
+                tools[executor.definition.name] = executor
+                toolSources[executor.definition.name] = sourceId
+            }
+            return added to removed
+        }
+    }
+
+    fun unregisterBySource(sourceId: String): Int = synchronized(lock) {
+        val toRemove = toolSources.filterValues { it == sourceId }.keys.toList()
+        toRemove.forEach {
+            tools.remove(it)
+            toolSources.remove(it)
+        }
+        toRemove.size
+    }
+
+    fun get(name: String): ToolExecutor? = synchronized(lock) { tools[name] }
+
+    fun getAllDefinitions(): List<ToolDefinition> = synchronized(lock) { tools.values.map { it.definition } }
+
+    fun getDefinitionsForSource(sourceId: String): List<ToolDefinition> = synchronized(lock) {
+        toolSources.filterValues { it == sourceId }.keys.mapNotNull { tools[it]?.definition }
+    }
 
     suspend fun executeCall(request: ToolExecutionRequest): ToolExecutionResult {
-        val executor = tools[request.toolName]
+        val executor = synchronized(lock) { tools[request.toolName] }
             ?: return ToolExecutionResult(
                 callId = request.callId,
                 toolName = request.toolName,
@@ -128,9 +165,14 @@ class ToolRegistry {
 interface McpClient {
     val serverName: String
     val isConnected: Boolean
+    val protocolVersion: String
+        get() = com.agentx.core.agent.tools.mcp.McpProtocolConstants.LATEST_PROTOCOL_VERSION
+    val serverVersion: String
+        get() = "1.0.0"
 
     suspend fun initialize(): Result<Unit>
     suspend fun listTools(): List<ToolDefinition>
     suspend fun callTool(name: String, arguments: JsonObject): ToolExecutionResult
+    suspend fun ping(): Result<Long> = Result.success(0L)
     suspend fun disconnect()
 }

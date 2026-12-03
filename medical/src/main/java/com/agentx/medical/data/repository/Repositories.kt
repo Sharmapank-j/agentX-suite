@@ -118,9 +118,13 @@ class ModelRepositoryImpl(private val modelDao: ModelDao) : ModelRepository {
 // --- Conversation & Message Repository ---
 interface ConversationRepository {
     fun getAllConversations(): Flow<List<Conversation>>
+    fun searchConversations(query: String): Flow<List<Conversation>>
     suspend fun getConversationById(id: String): Conversation?
     suspend fun createConversation(conversation: Conversation)
     suspend fun updateConversation(conversation: Conversation)
+    suspend fun setPinned(id: String, pinned: Boolean)
+    suspend fun setArchived(id: String, archived: Boolean)
+    suspend fun setFolder(id: String, folderName: String?)
     suspend fun deleteConversation(id: String)
     fun getMessagesForConversation(conversationId: String): Flow<List<Message>>
     suspend fun sendMessage(message: Message)
@@ -138,6 +142,11 @@ class ConversationRepositoryImpl(
             list.map { it.toDomain() }
         }
 
+    override fun searchConversations(query: String): Flow<List<Conversation>> =
+        conversationDao.searchConversations(query).map { list ->
+            list.map { it.toDomain() }
+        }
+
     override suspend fun getConversationById(id: String): Conversation? =
         conversationDao.getConversationById(id)?.toDomain()
 
@@ -147,6 +156,18 @@ class ConversationRepositoryImpl(
 
     override suspend fun updateConversation(conversation: Conversation) {
         conversationDao.updateConversation(conversation.toEntity())
+    }
+
+    override suspend fun setPinned(id: String, pinned: Boolean) {
+        conversationDao.setPinned(id, pinned)
+    }
+
+    override suspend fun setArchived(id: String, archived: Boolean) {
+        conversationDao.setArchived(id, archived)
+    }
+
+    override suspend fun setFolder(id: String, folderName: String?) {
+        conversationDao.setFolder(id, folderName)
     }
 
     override suspend fun deleteConversation(id: String) {
@@ -183,6 +204,8 @@ class ConversationRepositoryImpl(
         activeAgentId = activeAgentId,
         activeTeamId = activeTeamId,
         isPinned = isPinned,
+        folderName = folderName,
+        isArchived = isArchived,
         responseStyle = responseStyle,
         answerDepth = answerDepth
     )
@@ -195,6 +218,8 @@ class ConversationRepositoryImpl(
         activeAgentId = activeAgentId,
         activeTeamId = activeTeamId,
         isPinned = isPinned,
+        folderName = folderName,
+        isArchived = isArchived,
         responseStyle = responseStyle,
         answerDepth = answerDepth
     )
@@ -464,4 +489,57 @@ class MemoryRepositoryImpl(private val memoryDao: MemoryDao) : MemoryRepository 
         updatedAt = updatedAt,
         isArchived = isArchived
     )
+}
+
+/**
+ * Room-backed [com.agentx.core.memory.MemoryPersistenceBridge] for durable cross-restart
+ * storage of [com.agentx.core.memory.MemoryEntry] items.
+ */
+class RoomMemoryPersistenceBridge(
+    private val memoryDao: MemoryDao
+) : com.agentx.core.memory.MemoryPersistenceBridge {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    override suspend fun loadAll(): List<com.agentx.core.memory.MemoryEntry> =
+        memoryDao.getAllActiveMemoriesList().mapNotNull { entity ->
+            try {
+                json.decodeFromString(com.agentx.core.memory.MemoryEntry.serializer(), entity.content)
+            } catch (_: Exception) {
+                val type = try {
+                    com.agentx.core.memory.MemoryType.valueOf(entity.category)
+                } catch (_: Exception) {
+                    com.agentx.core.memory.MemoryType.PROFILE
+                }
+                com.agentx.core.memory.MemoryEntry(
+                    id = entity.id,
+                    type = type,
+                    key = entity.id,
+                    content = entity.content,
+                    createdAtMs = entity.createdAt,
+                    lastAccessedAtMs = entity.updatedAt
+                )
+            }
+        }
+
+    override suspend fun save(entry: com.agentx.core.memory.MemoryEntry) {
+        val serialized = json.encodeToString(com.agentx.core.memory.MemoryEntry.serializer(), entry)
+        memoryDao.insertMemory(
+            MemoryEntity(
+                id = entry.id,
+                category = entry.type.name,
+                content = serialized,
+                createdAt = entry.createdAtMs,
+                updatedAt = entry.lastAccessedAtMs,
+                isArchived = false
+            )
+        )
+    }
+
+    override suspend fun delete(id: String) {
+        memoryDao.deleteMemory(id)
+    }
+
+    override suspend fun deleteAll() {
+        memoryDao.clearAllMemories()
+    }
 }

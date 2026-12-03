@@ -24,12 +24,14 @@ import com.agentx.medical.domain.models.GGUFModel
 import com.agentx.medical.domain.models.Message
 import com.agentx.medical.domain.models.MessageRole
 import com.agentx.medical.domain.models.MessageStatus
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.agentx.core.inference.model.ExtendedModelConfig
@@ -47,7 +49,13 @@ data class LiveInferenceMetrics(
     val tokensPerSecond: Float = 0f,
     val elapsedSeconds: Float = 0f,
     val memoryUsageMb: Long = 0L,
-    val engineType: String = "Local GGUF"
+    val engineType: String = "Local GGUF",
+    val phaseLabel: String = "Idle",
+    val promptTokens: Int = 0,
+    val cachedPromptTokens: Int = 0,
+    val prefillMs: Long = 0L,
+    val kvCacheHitPercent: Int = 0,
+    val engineBanner: String = ""
 )
 
 data class ChatUiState(
@@ -66,7 +74,16 @@ data class ChatUiState(
     val liveMetrics: LiveInferenceMetrics = LiveInferenceMetrics(),
     val currentResponseStyle: ResponseStyle = ResponseStyle.DEFAULT,
     val currentAnswerDepth: AnswerDepth = AnswerDepth.DEFAULT,
-    val lastQueryClassification: MedicalQueryClassification? = null
+    val lastQueryClassification: MedicalQueryClassification? = null,
+    val attachedDocuments: List<Pair<String, String>> = emptyList(),
+    val drawerSearchQuery: String = "",
+    val showArchivedChats: Boolean = false,
+    val selectedFolderFilter: String? = null,
+    val availableFolders: List<String> = emptyList(),
+    val isTemporaryChat: Boolean = false,
+    val publicLiteratureSearchEnabled: Boolean = false,
+    val autoToolsEnabled: Boolean = false,
+    val isLocalOnlyMode: Boolean = true
 )
 
 class ChatViewModel(
@@ -76,7 +93,11 @@ class ChatViewModel(
     private val inferenceEngine: InferenceEngine,
     private val clinicalSupervisor: ClinicalSupervisor? = null,
     private val executionQueue: ExecutionQueue? = null,
-    private val preferencesManager: SettingsPreferencesManager? = null
+    private val preferencesManager: SettingsPreferencesManager? = null,
+    private val memoryManager: com.agentx.core.memory.DefaultLongTermMemoryManager? = null,
+    private val ragEngine: com.agentx.core.rag.RagEngine = com.agentx.core.rag.RagEngine(),
+    private val mcpRegistry: com.agentx.core.agent.tools.mcp.McpServerRegistry? = null,
+    private val coreToolRegistry: com.agentx.core.agent.tools.ToolRegistry? = null
 ) : ViewModel() {
 
     private val _currentConversationId = MutableStateFlow<String?>(null)
@@ -89,23 +110,72 @@ class ChatViewModel(
     private val _lastClassification = MutableStateFlow<MedicalQueryClassification?>(null)
     private val _selectedResponseStyle = MutableStateFlow<ResponseStyle?>(null)
     private val _selectedAnswerDepth = MutableStateFlow<AnswerDepth?>(null)
+    private val _attachedDocuments = MutableStateFlow<List<Pair<String, String>>>(ragEngine.indexedDocuments)
+    private val _drawerSearchQuery = MutableStateFlow("")
+    private val _showArchivedChats = MutableStateFlow(false)
+    private val _selectedFolderFilter = MutableStateFlow<String?>(null)
+    private val _isTemporaryChat = MutableStateFlow(false)
+    private val _publicLiteratureSearchEnabled = MutableStateFlow(false)
+    private val _autoToolsEnabled = MutableStateFlow(false)
     private var generationJob: Job? = null
     private var messagesJob: Job? = null
+
+    private data class DrawerMeta(
+        val searchQuery: String,
+        val showArchived: Boolean,
+        val folderFilter: String?,
+        val isTemporary: Boolean,
+        val publicLitSearch: Boolean,
+        val autoTools: Boolean
+    )
+
+    private data class ConversationDrawerState(
+        val conversations: List<Conversation>,
+        val activeConv: Conversation?,
+        val agents: List<Agent>,
+        val activeAgent: Agent?,
+        val meta: DrawerMeta,
+        val availableFolders: List<String>
+    )
 
     private val executionFlow: StateFlow<ExecutionState> =
         executionQueue?.state ?: MutableStateFlow(ExecutionState())
 
+    private val drawerMetaFlow = combine(
+        combine(_drawerSearchQuery, _showArchivedChats, _selectedFolderFilter) { q, arch, folder -> Triple(q, arch, folder) },
+        combine(_isTemporaryChat, _publicLiteratureSearchEnabled, _autoToolsEnabled) { temp, web, tools -> Triple(temp, web, tools) }
+    ) { (q, arch, folder), (temp, web, tools) ->
+        DrawerMeta(q, arch, folder, temp, web, tools)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val filteredConversationsFlow = _drawerSearchQuery.flatMapLatest { query ->
+        if (query.isBlank()) conversationRepository.getAllConversations()
+        else conversationRepository.searchConversations(query.trim())
+    }
+
     private val conversationFlow = combine(
-        conversationRepository.getAllConversations(),
+        filteredConversationsFlow,
         _currentConversationId,
         agentRepository.getAllAgents(),
-        _selectedAgentId
-    ) { conversations, currentId, agents, selectedAgentId ->
+        _selectedAgentId,
+        drawerMetaFlow
+    ) { conversations, currentId, agents, selectedAgentId, meta ->
+        val allFolders = conversations.mapNotNull { it.folderName?.takeIf(String::isNotBlank) }.distinct().sorted()
+        val visibleConversations = conversations.filter { conv ->
+            val archiveMatches = if (meta.showArchived) conv.isArchived else !conv.isArchived
+            val folderMatches = meta.folderFilter == null || conv.folderName == meta.folderFilter
+            archiveMatches && folderMatches
+        }
         val activeConv = if (currentId != null) {
-            conversations.find { it.id == currentId } ?: Conversation(id = currentId, title = "New Clinical Consult")
+            if (meta.isTemporary && currentId.startsWith("temp_")) {
+                Conversation(id = currentId, title = "Temporary Consult")
+            } else {
+                conversations.find { it.id == currentId } ?: Conversation(id = currentId, title = "New Clinical Consult")
+            }
         } else null
         val activeAgent = agents.find { it.id == selectedAgentId } ?: agents.find { it.id == "agent_assistant" } ?: agents.firstOrNull()
-        Triple(conversations, activeConv, Pair(agents, activeAgent))
+        ConversationDrawerState(visibleConversations, activeConv, agents, activeAgent, meta, allFolders)
     }
 
     private val modelFlow = combine(
@@ -128,9 +198,10 @@ class ChatViewModel(
 
     private val styleDepthFlow = combine(
         _selectedResponseStyle,
-        _selectedAnswerDepth
-    ) { style, depth ->
-        Pair(style, depth)
+        _selectedAnswerDepth,
+        _attachedDocuments
+    ) { style, depth, docs ->
+        Triple(style, depth, docs)
     }
 
     private data class InputState(
@@ -147,7 +218,8 @@ class ChatViewModel(
         inputFlow,
         styleDepthFlow,
         executionFlow
-    ) { (conversations, activeConv, agentPair), (activeModel, allModels, modelStatus), inputState, (selStyle, selDepth), execState ->
+    ) { convState, (activeModel, allModels, modelStatus), inputState, (selStyle, selDepth, attachedDocs), execState ->
+        val activeConv = convState.activeConv
         val style = selStyle
             ?: activeConv?.responseStyle?.let { ResponseStyle.fromString(it) }
             ?: preferencesManager?.loadDefaultResponseStyle()
@@ -161,12 +233,14 @@ class ChatViewModel(
         } else {
             emptyList()
         }
+        val isLocalOnly = ((inferenceEngine as? com.agentx.medical.core.inference.HybridInferenceEngine)?.inferenceMode
+            ?: com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY) == com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY
         ChatUiState(
-            conversations = conversations,
+            conversations = convState.conversations,
             currentConversation = activeConv,
             messages = safeMessages,
-            availableAgents = agentPair.first,
-            selectedAgent = agentPair.second,
+            availableAgents = convState.agents,
+            selectedAgent = convState.activeAgent,
             inputText = inputState.inputText,
             isStreaming = inputState.isStreaming,
             streamingAgentName = if (inputState.isStreaming) "AgentX Medical" else null,
@@ -177,7 +251,16 @@ class ChatViewModel(
             liveMetrics = inputState.metrics,
             currentResponseStyle = style,
             currentAnswerDepth = depth,
-            lastQueryClassification = inputState.classification
+            lastQueryClassification = inputState.classification,
+            attachedDocuments = attachedDocs,
+            drawerSearchQuery = convState.meta.searchQuery,
+            showArchivedChats = convState.meta.showArchived,
+            selectedFolderFilter = convState.meta.folderFilter,
+            availableFolders = convState.availableFolders,
+            isTemporaryChat = convState.meta.isTemporary,
+            publicLiteratureSearchEnabled = if (isLocalOnly) false else convState.meta.publicLitSearch,
+            autoToolsEnabled = convState.meta.autoTools,
+            isLocalOnlyMode = isLocalOnly
         )
     }.stateIn(
         scope = viewModelScope,
@@ -391,14 +474,20 @@ class ChatViewModel(
             return
         }
         try {
+            val prefsCtx = preferencesManager?.loadContextLength() ?: model.contextLength
+            val prefsThreads = preferencesManager?.loadThreads() ?: model.threads
+            val prefsGpuLayers = preferencesManager?.effectiveGpuLayers() ?: -1
             inferenceEngine.loadModel(
                 ModelConfig(
                     modelId = model.id,
                     modelPath = model.filePath,
-                    contextLength = model.contextLength.coerceIn(512, 3840),
-                    threads = model.threads.coerceIn(1, 4),
+                    contextLength = prefsCtx.coerceIn(512, 8192),
+                    threads = prefsThreads.coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                    gpuLayers = prefsGpuLayers,
                     temperature = model.temperature,
-                    topP = model.topP
+                    topP = model.topP,
+                    flashAttention = preferencesManager?.loadFlashAttention() ?: true,
+                    kvQuantQ8 = preferencesManager?.loadKvQuantQ8() ?: true
                 )
             )
             _modelStatus.value = inferenceEngine.getModelStatus()
@@ -410,6 +499,266 @@ class ChatViewModel(
     fun sendPrompt(prompt: String) {
         _inputText.value = prompt
         sendMessage()
+    }
+
+    fun attachDocument(context: android.content.Context, uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = com.agentx.core.rag.RagDocumentIngestionHelper.ingestUri(
+                context = context,
+                uri = uri,
+                ragEngine = ragEngine,
+                embedder = { chunk -> inferenceEngine.computeEmbedding(chunk) }
+            )
+            if (res.isSuccess) {
+                _attachedDocuments.value = ragEngine.indexedDocuments
+            }
+        }
+    }
+
+    fun removeAttachedDocument(documentId: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            ragEngine.removeDocument(documentId)
+            _attachedDocuments.value = ragEngine.indexedDocuments
+        }
+    }
+
+    fun editMessageInComposer(content: String) {
+        _inputText.value = content
+    }
+
+    fun exportConsultNoteMarkdown(): String {
+        val conv = uiState.value.currentConversation
+        val msgs = uiState.value.messages
+        if (msgs.isEmpty()) return ""
+        return buildString {
+            appendLine("# ${conv?.title ?: "AgentX Medical Consult Note"}")
+            appendLine("Style: ${uiState.value.currentResponseStyle.title} | Depth: ${uiState.value.currentAnswerDepth.title}")
+            appendLine()
+            for (m in msgs) {
+                val roleLabel = if (m.role == MessageRole.USER) "**Clinician**" else "**${m.senderName}**"
+                appendLine("$roleLabel:")
+                appendLine(m.content.trim())
+                appendLine()
+            }
+            appendLine("---")
+            appendLine("_Educational clinical reference generated on-device by AgentX Medical. Verify all calculations and clinical decisions before patient care._")
+        }.trim()
+    }
+
+    fun runClinicalToolDirect(title: String, toolId: String, argumentsJson: String) {
+        viewModelScope.launch {
+            var convId = _currentConversationId.value
+            if (convId == null) {
+                convId = UUID.randomUUID().toString()
+                val chosenStyle = _selectedResponseStyle.value
+                    ?: preferencesManager?.loadDefaultResponseStyle()
+                    ?: ResponseStyle.DEFAULT
+                val chosenDepth = _selectedAnswerDepth.value
+                    ?: preferencesManager?.loadDefaultAnswerDepth()
+                    ?: AnswerDepth.DEFAULT
+                conversationRepository.createConversation(
+                    Conversation(
+                        id = convId,
+                        title = "Clinical: $title".take(35),
+                        activeAgentId = uiState.value.selectedAgent?.id,
+                        responseStyle = chosenStyle.name,
+                        answerDepth = chosenDepth.name
+                    )
+                )
+                _currentConversationId.value = convId
+            }
+            val executor = com.agentx.medical.core.agent.tools.ClinicalToolExecutor()
+            val result = executor.execute(toolId, argumentsJson)
+            val userMsg = Message(
+                id = UUID.randomUUID().toString(),
+                conversationId = convId,
+                role = MessageRole.USER,
+                senderName = "Clinician",
+                content = "$title ($argumentsJson)",
+                status = MessageStatus.COMPLETED
+            )
+            val assistantMsg = Message(
+                id = UUID.randomUUID().toString(),
+                conversationId = convId,
+                role = MessageRole.ASSISTANT,
+                senderName = "Clinical Tool • $title",
+                content = result.output,
+                status = if (result.isSuccess) MessageStatus.COMPLETED else MessageStatus.ERROR
+            )
+            conversationRepository.sendMessage(userMsg)
+            conversationRepository.sendMessage(assistantMsg)
+            _messages.value = _messages.value.filter { it.conversationId == convId } + userMsg + assistantMsg
+        }
+    }
+
+    private suspend fun tryHandleClinicalSlashCommand(text: String): String? {
+        if (!text.startsWith("/")) return null
+        val parts = text.trim().split(Regex("\\s+"))
+        val cmd = parts.firstOrNull()?.lowercase() ?: return null
+        val rest = text.trim().substringAfter(" ", "").trim()
+        return when (cmd) {
+            "/help" -> """
+## ⚕️ Deterministic Bedside Clinical Commands (<2 ms)
+Executes locally with peer-reviewed literature citations & zero LLM delay:
+
+- `/egfr <age> <M|F> <cr_mg_dl>` — CKD-EPI 2021 race-free eGFR
+- `/cg <age> <M|F> <weight_kg> <cr_mg_dl>` — Cockcroft-Gault CrCl
+- `/qtc <qt_ms> <hr_bpm>` — Bazett & Fridericia QTc interval
+- `/gap <na> <cl> <hco3> [albumin]` — Anion gap & Delta-Delta
+- `/na <measured_na> <glucose_mg_dl>` — Katz Corrected Sodium
+- `/ca <calcium_mg_dl> <albumin_g_dl>` — Payne Corrected Calcium
+- `/curb65 <confusion_bool> <bun> <rr> <low_bp_bool> <age>` — CURB-65 Pneumonia score
+- `/bmi <weight_kg> <height_cm>` — BMI & Mosteller BSA
+- `/drug <drug1>, <drug2> ...` — Drug interaction & FDA Black Box check
+- `/calc <expr>` — BODMAS arithmetic calculator
+            """.trimIndent()
+            "/egfr" -> {
+                val age = parts.getOrNull(1)?.toIntOrNull()
+                val sex = parts.getOrNull(2)
+                val cr = parts.getOrNull(3)?.toDoubleOrNull()
+                if (age == null || sex == null || cr == null) "Usage: `/egfr 65 M 1.4`"
+                else com.agentx.medical.core.agent.tools.EgfrCalculator.calculate(age, sex, cr)
+            }
+            "/cg" -> {
+                val age = parts.getOrNull(1)?.toIntOrNull()
+                val sex = parts.getOrNull(2)
+                val wt = parts.getOrNull(3)?.toDoubleOrNull()
+                val cr = parts.getOrNull(4)?.toDoubleOrNull()
+                if (age == null || sex == null || wt == null || cr == null) "Usage: `/cg 70 M 75 1.3`"
+                else com.agentx.medical.core.agent.tools.CockcroftGaultCalculator.calculate(age, wt, cr, sex)
+            }
+            "/qtc" -> {
+                val qt = parts.getOrNull(1)?.toDoubleOrNull()
+                val hr = parts.getOrNull(2)?.toIntOrNull()
+                val isFemale = parts.getOrNull(3)?.startsWith("F", ignoreCase = true) == true
+                if (qt == null || hr == null) "Usage: `/qtc 420 80 [M|F]`"
+                else com.agentx.medical.core.agent.tools.QtcCalculator.calculate(qt, hr, isFemale)
+            }
+            "/gap" -> {
+                val na = parts.getOrNull(1)?.toDoubleOrNull()
+                val cl = parts.getOrNull(2)?.toDoubleOrNull()
+                val hco3 = parts.getOrNull(3)?.toDoubleOrNull()
+                val alb = parts.getOrNull(4)?.toDoubleOrNull() ?: 4.0
+                if (na == null || cl == null || hco3 == null) "Usage: `/gap 140 100 18 3.5`"
+                else com.agentx.medical.core.agent.tools.AnionGapCalculator.calculate(na, cl, hco3, alb)
+            }
+            "/na" -> {
+                val na = parts.getOrNull(1)?.toDoubleOrNull()
+                val glu = parts.getOrNull(2)?.toDoubleOrNull()
+                if (na == null || glu == null) "Usage: `/na 128 540`"
+                else com.agentx.medical.core.agent.tools.CorrectedSodiumCalculator.calculate(na, glu)
+            }
+            "/ca" -> {
+                val ca = parts.getOrNull(1)?.toDoubleOrNull()
+                val alb = parts.getOrNull(2)?.toDoubleOrNull()
+                if (ca == null || alb == null) "Usage: `/ca 7.8 2.2`"
+                else com.agentx.medical.core.agent.tools.CorrectedCalciumCalculator.calculate(ca, alb)
+            }
+            "/curb65" -> {
+                val conf = parts.getOrNull(1)?.toBooleanStrictOrNull() ?: false
+                val bunArg = parts.getOrNull(2)
+                val rrArg = parts.getOrNull(3)
+                val lowBp = parts.getOrNull(4)?.toBooleanStrictOrNull() ?: false
+                val ageArg = parts.getOrNull(5)
+                val highBun = bunArg?.toBooleanStrictOrNull() ?: ((bunArg?.toDoubleOrNull() ?: -1.0) > 19.0)
+                val highRr = rrArg?.toBooleanStrictOrNull() ?: ((rrArg?.toIntOrNull() ?: -1) >= 30)
+                val age65 = ageArg?.toBooleanStrictOrNull() ?: ((ageArg?.toIntOrNull() ?: -1) >= 65)
+                if (bunArg == null || rrArg == null || ageArg == null) "Usage: `/curb65 false 24 32 false 68`"
+                else com.agentx.medical.core.agent.tools.Curb65Calculator.calculate(conf, highBun, highRr, lowBp, age65)
+            }
+            "/bmi" -> {
+                val wt = parts.getOrNull(1)?.toDoubleOrNull()
+                val ht = parts.getOrNull(2)?.toDoubleOrNull()
+                if (wt == null || ht == null) "Usage: `/bmi 72 175`"
+                else com.agentx.medical.core.agent.tools.BmiBsaCalculator.calculate(ht, wt)
+            }
+            "/drug" -> {
+                val drugs = rest.split(",", ";").map { it.trim() }.filter { it.isNotEmpty() }
+                if (drugs.isEmpty()) "Usage: `/drug warfarin, aspirin`"
+                else com.agentx.medical.core.agent.tools.DrugSafetyChecker.check(drugs)
+            }
+            "/calc" -> {
+                if (rest.isBlank()) "Usage: `/calc 15 * (4 + 6) / 2`"
+                else {
+                    try {
+                        val res = com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression(rest)
+                        "## Arithmetic Result\n\n• Expression: `$rest`\n• Result: **$res**"
+                    } catch (e: Exception) {
+                        "Invalid math expression: ${e.message}"
+                    }
+                }
+            }
+            else -> null
+        }
+    }
+
+    fun setDrawerSearchQuery(query: String) {
+        _drawerSearchQuery.value = query
+    }
+
+    fun toggleShowArchivedChats() {
+        _showArchivedChats.value = !_showArchivedChats.value
+    }
+
+    fun setFolderFilter(folder: String?) {
+        _selectedFolderFilter.value = folder
+    }
+
+    fun togglePublicLiteratureSearch() {
+        val hybrid = inferenceEngine as? com.agentx.medical.core.inference.HybridInferenceEngine
+        if (hybrid == null || hybrid.inferenceMode == com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY) {
+            _publicLiteratureSearchEnabled.value = false
+            return
+        }
+        val next = !_publicLiteratureSearchEnabled.value
+        _publicLiteratureSearchEnabled.value = next
+        val updated = hybrid.cloudEngine.config.copy(enableGoogleSearchGrounding = next)
+        hybrid.cloudEngine.config = updated
+    }
+
+    fun toggleAutoTools() {
+        _autoToolsEnabled.value = !_autoToolsEnabled.value
+    }
+
+    fun toggleTemporaryChat() {
+        val next = !_isTemporaryChat.value
+        _isTemporaryChat.value = next
+        if (next) {
+            stopGeneration()
+            messagesJob?.cancel()
+            _currentConversationId.value = null
+            _messages.value = emptyList()
+        }
+    }
+
+    fun togglePinConversation(id: String, pinned: Boolean) {
+        viewModelScope.launch { conversationRepository.setPinned(id, pinned) }
+    }
+
+    fun toggleArchiveConversation(id: String, archived: Boolean) {
+        viewModelScope.launch { conversationRepository.setArchived(id, archived) }
+    }
+
+    fun setConversationFolder(id: String, folderName: String?) {
+        viewModelScope.launch {
+            conversationRepository.setFolder(id, folderName?.trim()?.takeIf { it.isNotEmpty() })
+        }
+    }
+
+    private suspend fun persistConversationIfDurable(conv: Conversation) {
+        if (!_isTemporaryChat.value) conversationRepository.createConversation(conv)
+    }
+
+    private suspend fun persistMessageIfDurable(msg: Message) {
+        if (!_isTemporaryChat.value) conversationRepository.sendMessage(msg)
+    }
+
+    private suspend fun updateMessageIfDurable(msg: Message) {
+        if (!_isTemporaryChat.value) conversationRepository.updateMessage(msg)
+    }
+
+    private suspend fun deleteMessageIfDurable(id: String) {
+        if (!_isTemporaryChat.value) conversationRepository.deleteMessage(id)
     }
 
     fun sendMessage() {
@@ -428,7 +777,8 @@ class ChatViewModel(
             val isNewConv = (_currentConversationId.value == null)
             var convId = _currentConversationId.value
             if (convId == null) {
-                convId = UUID.randomUUID().toString()
+                val isTemp = _isTemporaryChat.value
+                convId = if (isTemp) "temp_${UUID.randomUUID()}" else UUID.randomUUID().toString()
                 val chosenStyle = _selectedResponseStyle.value
                     ?: preferencesManager?.loadDefaultResponseStyle()
                     ?: ResponseStyle.DEFAULT
@@ -436,7 +786,7 @@ class ChatViewModel(
                     ?: preferencesManager?.loadDefaultAnswerDepth()
                     ?: AnswerDepth.DEFAULT
                 val convTitle = if (text.length > 35) text.take(32) + "..." else text
-                conversationRepository.createConversation(
+                persistConversationIfDurable(
                     Conversation(
                         id = convId,
                         title = convTitle.replace("\n", " ").trim(),
@@ -449,13 +799,15 @@ class ChatViewModel(
             }
 
             // Clean up any stale incomplete streaming messages
-            val dirtyMessages = conversationRepository.getMessagesForConversation(convId).first()
-                .filter { it.status == MessageStatus.STREAMING }
-            for (dirty in dirtyMessages) {
-                if (dirty.content.isBlank()) {
-                    conversationRepository.deleteMessage(dirty.id)
-                } else {
-                    conversationRepository.updateMessage(dirty.copy(status = MessageStatus.COMPLETED))
+            if (!_isTemporaryChat.value) {
+                val dirtyMessages = conversationRepository.getMessagesForConversation(convId).first()
+                    .filter { it.status == MessageStatus.STREAMING }
+                for (dirty in dirtyMessages) {
+                    if (dirty.content.isBlank()) {
+                        conversationRepository.deleteMessage(dirty.id)
+                    } else {
+                        conversationRepository.updateMessage(dirty.copy(status = MessageStatus.COMPLETED))
+                    }
                 }
             }
 
@@ -467,7 +819,7 @@ class ChatViewModel(
                 content = text,
                 status = MessageStatus.COMPLETED
             )
-            conversationRepository.sendMessage(userMsg)
+            persistMessageIfDurable(userMsg)
             _messages.value = if (isNewConv) {
                 listOf(userMsg)
             } else {
@@ -476,6 +828,21 @@ class ChatViewModel(
                 } + userMsg
             }
             _inputText.value = ""
+
+            val slashResult = tryHandleClinicalSlashCommand(text)
+            if (slashResult != null) {
+                val instantMsg = Message(
+                    id = UUID.randomUUID().toString(),
+                    conversationId = convId,
+                    role = MessageRole.ASSISTANT,
+                    senderName = "AgentX Medical • Instant Tool",
+                    content = slashResult,
+                    status = MessageStatus.COMPLETED
+                )
+                conversationRepository.sendMessage(instantMsg)
+                _messages.value = _messages.value.filter { it.conversationId == convId } + instantMsg
+                return@launch
+            }
 
             if (agent != null && agent.role == com.agentx.medical.domain.models.AgentRole.SUPERVISOR && clinicalSupervisor != null) {
                 executeMultiAgentSupervisor(
@@ -546,7 +913,7 @@ class ChatViewModel(
             agentId = "agent_supervisor",
             status = MessageStatus.STREAMING
         )
-        conversationRepository.sendMessage(assistantMsg)
+        persistMessageIfDurable(assistantMsg)
         _messages.value = _messages.value.filter { it.conversationId == convId } + assistantMsg
         _isStreaming.value = true
 
@@ -562,7 +929,7 @@ class ChatViewModel(
                     tokenCount = coordResult.tokenUsage,
                     status = MessageStatus.COMPLETED
                 )
-                conversationRepository.updateMessage(assistantMsg)
+                updateMessageIfDurable(assistantMsg)
                 _isStreaming.value = false
                 _modelStatus.value = inferenceEngine.getModelStatus()
             } else {
@@ -576,7 +943,7 @@ class ChatViewModel(
                     content = "Unable to complete clinical consult: ${t2.message ?: "Unknown error"}.",
                     status = MessageStatus.ERROR
                 )
-                conversationRepository.updateMessage(assistantMsg)
+                updateMessageIfDurable(assistantMsg)
                 _isStreaming.value = false
                 _modelStatus.value = inferenceEngine.getModelStatus()
             }
@@ -601,7 +968,7 @@ class ChatViewModel(
             status = MessageStatus.STREAMING
         )
         logInfo("ChatViewModel", "executeInference: inserting initial assistantMsg $assistantMsgId for conv $convId")
-        conversationRepository.sendMessage(assistantMsg)
+        persistMessageIfDurable(assistantMsg)
         _messages.value = _messages.value.filter { it.conversationId == convId } + assistantMsg
         _isStreaming.value = true
 
@@ -614,12 +981,12 @@ class ChatViewModel(
                     modelRepository.setActiveModel(candidate.id)
                     activeModel = candidate
                 } else {
-                    val scanDirs = listOf(
-                        java.io.File("/data/user/0/com.agentx.medical.debug/files/models"),
-                        java.io.File("/data/user/0/com.agentx.medical/files/models"),
+                    val scanDirs = listOfNotNull(
                         java.io.File("/sdcard/Download"),
                         java.io.File(android.os.Environment.getExternalStorageDirectory(), "Download"),
-                        java.io.File("/sdcard/Android/data/com.agentx.medical.debug/files/models")
+                        java.io.File(android.os.Environment.getExternalStorageDirectory(), "Documents"),
+                        java.io.File("/sdcard/Android/data/com.agentx.medical/files/models"),
+                        java.io.File("/data/user/0/com.agentx.medical/files/models")
                     )
                     for (dir in scanDirs) {
                         val found = dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".gguf", true) }
@@ -683,23 +1050,163 @@ class ChatViewModel(
             ?: preferencesManager?.loadDefaultAnswerDepth()
             ?: AnswerDepth.DEFAULT
 
-        // 3. Build Specialized Clinical System Prompt
-        val synthesizedSystemPrompt = MedicalPromptBuilder.buildSystemPrompt(
-            classification = classification,
+        // 3. Build Turn-Stable Clinical System Prompt (preserves llama.cpp prefix KV cache across turns)
+        val synthesizedSystemPrompt = MedicalPromptBuilder.buildStableSystemPrompt(
             style = style,
             depth = depth
         )
 
-        // Augment user prompt with style and depth anchors for local model steering
-        val augmentedUserPrompt = MedicalPromptBuilder.augmentUserPrompt(
-            userPrompt = userPrompt,
-            style = style,
-            depth = depth
-        )
+        val ragCitations = try {
+            if (ragEngine.indexedDocuments.isNotEmpty()) {
+                ragEngine.retrieveRelevant(
+                    query = userPrompt,
+                    topK = 3,
+                    embedder = { q -> inferenceEngine.computeEmbedding(q) }
+                )
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val ragContextBlock = if (ragCitations.isNotEmpty()) {
+            ragEngine.formatCitationsForPrompt(ragCitations)
+        } else ""
 
+        // HIPAA Guardrail: NEVER execute live web search or remote MCP tools in LOCAL_ONLY mode
+        val currentInfMode = (inferenceEngine as? com.agentx.medical.core.inference.HybridInferenceEngine)?.inferenceMode
+            ?: com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY
+        val isLocalOnlyMode = currentInfMode == com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY
+
+        try {
+            com.agentx.core.context.MemoryAndMcpCoordinator.syncSessionCapabilities(
+                memoryManager = memoryManager,
+                ragDocNames = ragEngine.indexedDocuments.map { it.second },
+                inferenceModeLabel = currentInfMode.name,
+                isLocalOnlyMode = isLocalOnlyMode,
+                webCapabilityEnabled = _publicLiteratureSearchEnabled.value,
+                extraActiveCapabilities = buildList {
+                    add("Clinical Specialty Focus: ${classification.primaryDiscipline.title}")
+                    add("Clinical Response Profile: ${style.title}, Depth: ${depth.title}")
+                    if (_autoToolsEnabled.value) add("Autonomous Clinical & MCP Tools enabled")
+                }
+            )
+        } catch (_: Exception) {}
+
+        val threeTierMemories = try {
+            memoryManager?.queryThreeTierContext(
+                query = userPrompt,
+                conversationId = convId,
+                instantLimit = 4,
+                recentLimit = 6,
+                remoteLimit = 3
+            ) ?: com.agentx.core.memory.ThreeTierMemorySnapshot()
+        } catch (_: Exception) {
+            com.agentx.core.memory.ThreeTierMemorySnapshot()
+        }
+        val memoryContextBlock = memoryManager?.formatThreeTierForPrompt(threeTierMemories).orEmpty()
+
+        val webLitBlock = if (!isLocalOnlyMode && _publicLiteratureSearchEnabled.value) {
+            _liveMetrics.value = _liveMetrics.value.copy(isLive = true, phaseLabel = "Searching public literature...")
+            val citations = com.agentx.core.agent.tools.web.WebSearchTool.search(userPrompt, maxResults = 4)
+                .getOrDefault(emptyList())
+            if (citations.isNotEmpty()) {
+                "Public Literature Search Results (Non-PHI):\n" +
+                    com.agentx.core.agent.tools.web.WebSearchTool.formatCitationsMarkdown(citations)
+            } else ""
+        } else ""
+
+        // Active Model Config for maxContext & output budgets
         val activeModelConfig = modelRepository.getActiveModel().first()
         val extendedConfig = ExtendedModelConfig.parse(activeModelConfig?.capabilityProfile)
         val maxContext = (activeModelConfig?.contextLength ?: 3840).coerceIn(512, 8192)
+
+        if (_autoToolsEnabled.value) {
+            _liveMetrics.value = _liveMetrics.value.copy(isLive = true, phaseLabel = "Planning clinical & MCP tools...")
+            val baseMedicalTools = buildList {
+                add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_clinical_calc", "Calculate eGFR, CrCl, CHA2DS2-VASc, CURB-65, or NEWS2 score", "{\"calculation\": \"egfr\", \"age\": 60, \"sex\": \"M\", \"creatinine_mg_dl\": 1.2}"))
+                if (ragEngine.indexedDocuments.isNotEmpty()) {
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_rag_search", "Search attached clinical documents", "{\"query\": \"...\"}"))
+                }
+                if (!isLocalOnlyMode && _publicLiteratureSearchEnabled.value) {
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_public_literature", "Search non-PHI public medical literature", "{\"query\": \"...\"}"))
+                }
+            }
+            val reactTools = com.agentx.core.context.MemoryAndMcpCoordinator.mergeReActToolSpecs(coreToolRegistry, baseMedicalTools)
+            val clinicalExecutor = com.agentx.medical.core.agent.tools.ClinicalToolExecutor()
+            val reactResult = com.agentx.core.agent.orchestrator.ReActToolLoop.run(
+                userPrompt = listOf(memoryContextBlock, ragContextBlock, webLitBlock, "Clinical Question: $userPrompt").filter { it.isNotBlank() }.joinToString("\n\n"),
+                systemPrompt = synthesizedSystemPrompt,
+                tools = reactTools,
+                executeTool = { toolId, argsJson ->
+                    when (toolId) {
+                        "tool_public_literature" -> if (!isLocalOnlyMode && _publicLiteratureSearchEnabled.value) {
+                            val q = Regex("\"query\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1) ?: userPrompt
+                            val res = com.agentx.core.agent.tools.web.WebSearchTool.search(q, 4).getOrDefault(emptyList())
+                            com.agentx.core.agent.tools.web.WebSearchTool.formatCitationsMarkdown(res)
+                        } else {
+                            "Blocked: Live web/literature search is disabled in LOCAL_ONLY mode."
+                        }
+                        "tool_rag_search" -> {
+                            val q = Regex("\"query\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1) ?: userPrompt
+                            val hits = ragEngine.retrieveRelevant(q, topK = 3) { inferenceEngine.computeEmbedding(it) }
+                            ragEngine.formatCitationsForPrompt(hits)
+                        }
+                        else -> com.agentx.core.context.MemoryAndMcpCoordinator.executeDynamicOrFallbackTool(
+                            toolRegistry = coreToolRegistry,
+                            toolId = toolId,
+                            argumentsJson = argsJson,
+                            fallbackExecutor = { id, args -> clinicalExecutor.execute(id, args).output }
+                        )
+                    }
+                },
+                generateOnce = { p, sys ->
+                    val sb = StringBuilder()
+                    inferenceEngine.generate(
+                        InferenceRequest(prompt = extendedConfig.formatPrompt(p), systemPrompt = sys, maxTokens = 768)
+                    ).collect { ev -> if (ev is GenerationEvent.Token) sb.append(ev.text) }
+                    sb.toString()
+                },
+                onStepStatus = { status -> _liveMetrics.value = _liveMetrics.value.copy(phaseLabel = status) }
+            )
+            if (reactResult.steps.isNotEmpty()) {
+                val traceHeader = reactResult.steps.joinToString("\n") { s -> "> Step ${s.stepIndex}: `${s.toolId}`" }
+                assistantMsg = assistantMsg.copy(
+                    content = "$traceHeader\n\n${reactResult.finalAnswer}",
+                    status = MessageStatus.COMPLETED
+                )
+                if (_currentConversationId.value == convId) {
+                    _messages.value = _messages.value.map { if (it.id == assistantMsg.id) assistantMsg else it }
+                }
+                updateMessageIfDurable(assistantMsg)
+                if (!_isTemporaryChat.value) {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            memoryManager?.captureInstantResult(
+                                conversationId = convId,
+                                userPrompt = userPrompt,
+                                assistantResponse = reactResult.finalAnswer,
+                                toolSummary = reactResult.steps.joinToString(", ") { it.toolId }
+                            )
+                        }
+                    }
+                }
+                _isStreaming.value = false
+                _liveMetrics.value = _liveMetrics.value.copy(isLive = false, phaseLabel = "Done")
+                return
+            }
+        }
+
+        // Augment current user prompt with per-turn specialty focus, triage urgency, RAG citations, memory, and style/depth anchors
+        val baseUserPrompt = listOf(memoryContextBlock, ragContextBlock, webLitBlock, if (memoryContextBlock.isNotBlank() || ragContextBlock.isNotBlank() || webLitBlock.isNotBlank()) "Clinical Question: $userPrompt" else userPrompt)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        val augmentedUserPrompt = MedicalPromptBuilder.augmentUserPrompt(
+            userPrompt = baseUserPrompt,
+            style = style,
+            depth = depth,
+            classification = classification
+        )
 
         val estimatedSystemTokens = ContextManager.estimateTokens(synthesizedSystemPrompt)
         val estimatedUserTokens = ContextManager.estimateTokens(augmentedUserPrompt)
@@ -735,32 +1242,39 @@ class ChatViewModel(
         var lastDbUpdateTime = System.currentTimeMillis()
         var lastUiUpdateTime = System.currentTimeMillis()
 
+        val initialStatus = inferenceEngine.getModelStatus()
         _liveMetrics.value = LiveInferenceMetrics(
             isLive = true,
             tokensGenerated = 0,
             tokensPerSecond = 0f,
             elapsedSeconds = 0f,
-            memoryUsageMb = inferenceEngine.getModelStatus().memoryUsageBytes / (1024 * 1024)
+            memoryUsageMb = initialStatus.memoryUsageBytes / (1024 * 1024),
+            phaseLabel = "Evaluating context...",
+            engineBanner = initialStatus.engineBanner
         )
 
         try {
+            var firstTokenTime = 0L
             logInfo("ChatViewModel", "Starting inferenceEngine.generate for msg ${assistantMsg.id} with style=$style, depth=$depth, temp=$tunedTemp")
             val stopSeqs = (extendedConfig.stopSequences + listOf("<|im_end|>", "<|endoftext|>", "\nUser:", "\nClinician:")).distinct()
             inferenceEngine.generate(
                 InferenceRequest(
-                    prompt = contextualPrompt,
+                    prompt = extendedConfig.formatPrompt(contextualPrompt),
                     systemPrompt = synthesizedSystemPrompt,
                     maxTokens = maxOutputTokens,
                     temperature = tunedTemp,
                     topP = activeModelConfig?.topP ?: agent?.topP ?: 0.9f,
                     topK = extendedConfig.topK,
+                    minP = preferencesManager?.loadMinP() ?: 0.05f,
                     repeatPenalty = extendedConfig.repetitionPenalty,
                     seed = extendedConfig.seed,
-                    stopSequences = stopSeqs
+                    stopSequences = stopSeqs,
+                    grammar = extendedConfig.toGrammar()
                 )
             ).collect { event ->
                 when (event) {
                     is GenerationEvent.Token -> {
+                        if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
                         buffer.append(event.text)
                         tokenCount++
 
@@ -768,13 +1282,17 @@ class ChatViewModel(
                         if (now - lastUiUpdateTime >= 40L || tokenCount <= 3) {
                             lastUiUpdateTime = now
                             val elapsedMs = (now - startTime).coerceAtLeast(1)
-                            val tps = (tokenCount * 1000f) / elapsedMs
+                            val decodeWindowMs = if (firstTokenTime > 0L) (now - firstTokenTime).coerceAtLeast(1L) else elapsedMs
+                            val tps = (tokenCount * 1000f) / decodeWindowMs
+                            val liveStatus = inferenceEngine.getModelStatus()
                             _liveMetrics.value = LiveInferenceMetrics(
                                 isLive = true,
                                 tokensGenerated = tokenCount,
                                 tokensPerSecond = tps,
                                 elapsedSeconds = elapsedMs / 1000f,
-                                memoryUsageMb = inferenceEngine.getModelStatus().memoryUsageBytes / (1024 * 1024)
+                                memoryUsageMb = liveStatus.memoryUsageBytes / (1024 * 1024),
+                                phaseLabel = "Streaming",
+                                engineBanner = liveStatus.engineBanner
                             )
                             assistantMsg = assistantMsg.copy(
                                 content = buffer.toString(),
@@ -795,22 +1313,30 @@ class ChatViewModel(
 
                         if (now - lastDbUpdateTime >= 400L || tokenCount % 20 == 0) {
                             lastDbUpdateTime = now
-                            conversationRepository.updateMessage(assistantMsg)
+                            updateMessageIfDurable(assistantMsg)
                         }
                     }
                     is GenerationEvent.Finished -> {
                         logInfo("ChatViewModel", "Finished event! totalTokens=${event.totalTokens}, buffer length=${buffer.length}")
                         val elapsedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1)
-                        val finalTps = (event.completionTokens.coerceAtLeast(tokenCount) * 1000f) / elapsedMs
+                        val count = event.completionTokens.takeIf { it > 0 } ?: tokenCount.coerceAtLeast(event.totalTokens)
+                        val finalTps = if (event.tokensPerSecond > 0) event.tokensPerSecond.toFloat() else (count * 1000f) / elapsedMs
+                        val kvHitPct = if (event.promptTokens > 0) ((event.cachedPromptTokens * 100.0) / event.promptTokens).toInt().coerceIn(0, 100) else 0
                         _liveMetrics.value = _liveMetrics.value.copy(
                             isLive = false,
-                            tokensGenerated = event.totalTokens,
+                            tokensGenerated = count,
                             tokensPerSecond = finalTps,
-                            elapsedSeconds = elapsedMs / 1000f
+                            elapsedSeconds = elapsedMs / 1000f,
+                            phaseLabel = "Done",
+                            promptTokens = event.promptTokens,
+                            cachedPromptTokens = event.cachedPromptTokens,
+                            prefillMs = event.prefillMs,
+                            kvCacheHitPercent = kvHitPct
                         )
+                        val citationFooter = com.agentx.core.rag.RagDocumentIngestionHelper.formatCitationFooter(ragCitations)
                         assistantMsg = assistantMsg.copy(
-                            content = buffer.toString(),
-                            tokenCount = event.totalTokens,
+                            content = buffer.toString() + citationFooter,
+                            tokenCount = count,
                             status = MessageStatus.COMPLETED
                         )
                         if (_currentConversationId.value == convId) {
@@ -823,9 +1349,25 @@ class ChatViewModel(
                                 }
                             }
                         }
-                        conversationRepository.updateMessage(assistantMsg)
+                        updateMessageIfDurable(assistantMsg)
                         _isStreaming.value = false
                         _modelStatus.value = inferenceEngine.getModelStatus()
+
+                        if (!_isTemporaryChat.value) {
+                            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                try {
+                                    memoryManager?.captureInstantResult(
+                                        conversationId = convId,
+                                        userPrompt = userPrompt,
+                                        assistantResponse = assistantMsg.content
+                                    )
+                                    val extractedFacts = memoryManager?.extractFactsFromUserStatement(userPrompt) ?: emptyList()
+                                    for (fact in extractedFacts) {
+                                        memoryManager?.store(fact)
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
                     }
                     is GenerationEvent.Error -> {
                         logError("ChatViewModel", "Error event received: ${event.message}")
@@ -855,9 +1397,20 @@ class ChatViewModel(
                                 }
                             }
                         }
-                        conversationRepository.updateMessage(assistantMsg)
+                        updateMessageIfDurable(assistantMsg)
                         _isStreaming.value = false
                         _modelStatus.value = inferenceEngine.getModelStatus()
+
+                        if (!_isTemporaryChat.value) {
+                            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                try {
+                                    val extractedFacts = memoryManager?.extractFactsFromUserStatement(userPrompt) ?: emptyList()
+                                    for (fact in extractedFacts) {
+                                        memoryManager?.store(fact)
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
                     }
                 }
             }

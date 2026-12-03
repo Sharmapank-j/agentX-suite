@@ -1,15 +1,13 @@
 # AgentX Serve App Assets
 
-**Package:** `com.agentx.admin`  
+**Package:** `com.agentx.admin` *(debug: `com.agentx.admin.debug`)*  
 **Module:** `:admin`  
-**Role:** Android-hosted API server and administration interface.
+**Role:** Android-hosted OpenAI-compatible inference server and gateway.
 
-This directory contains branding assets and may contain historical APK artifacts.
+This directory contains branding assets for AgentX Serve.
 
-**Important:** The historical `v1.0.0` APK predates the inference safety repair. The current source does not execute local GGUF models. Catalog entries are discovery-only, model memory is not reported until measured, and local completion requests fail explicitly until a real runtime is connected.
+**Version Status (v1.1.1):** Current `v1.1.1` release builds (`AgentX-Serve-v1.1.1.apk`) run an embedded Ktor CIO HTTP/SSE server (port `8080`) backed by `:core`'s native `llama.cpp` runtime (`libagentx_llama.so`), Zero-Trust Bearer auth (`ClientManager`), dynamic CPU thread allocation, thermal throttling, Pinggy SSH reverse tunneling (`TunnelManager`), and an OTA distribution hub. Curated catalog entries remain discovery metadata until a local `.gguf` file is selected and loaded.
 
-Before exposing the server beyond a trusted development network, validate authentication on every protected endpoint, TLS, CORS, request limits, and tunnel behavior.
-
-## Branding assets
-- `ic_launcher_foreground.xml` — server stack vector.
-- `ic_launcher_background.xml` — dark background vector.
+## Branding Assets
+- `ic_launcher_foreground.xml` — Server stack / Neural-X foreground vector.
+- `ic_launcher_background.xml` — Carbon dark background vector.

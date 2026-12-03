@@ -63,10 +63,16 @@ class CalculatorTool : ToolExecutor {
         }
     }
 
-    private fun evaluateExpression(expr: String): Double {
-        val sanitized = expr.replace(" ", "")
-        return SimpleParser(sanitized).parse()
+    companion object {
+        /** Evaluates an arithmetic expression with full BODMAS precedence (`+`, `-`, `*`, `/`, `%`, `^`, parentheses). */
+        fun evaluateMathExpression(expr: String): Double {
+            val sanitized = expr.replace(" ", "")
+            require(sanitized.isNotEmpty()) { "Expression cannot be blank" }
+            return SimpleParser(sanitized).parse()
+        }
     }
+
+    private fun evaluateExpression(expr: String): Double = evaluateMathExpression(expr)
 
     private class SimpleParser(private val str: String) {
         private var pos = -1
@@ -248,8 +254,11 @@ class MemoryStatusTool(
         val rt = Runtime.getRuntime()
         val total = rt.totalMemory()
         val free = rt.freeMemory()
-        val isLow = free < (total * 0.15)
-        Triple(total, free, isLow)
+        val max = rt.maxMemory().coerceAtLeast(total)
+        val used = (total - free).coerceAtLeast(0L)
+        val headroom = (max - used).coerceAtLeast(0L)
+        val isLow = headroom < (max * 0.15)
+        Triple(max, headroom, isLow)
     }
 ) : ToolExecutor {
     override val definition: ToolDefinition = ToolDefinition(
@@ -288,11 +297,15 @@ class MemoryStatusTool(
  */
 class LocalMcpClient(
     override val serverName: String = "AgentX-Embedded-MCP",
-    private val initialTools: List<ToolExecutor> = emptyList()
+    initialTools: List<ToolExecutor> = emptyList(),
+    initialServerVersion: String = "1.2.0"
 ) : McpClient {
 
     private var connected = false
-    private val toolMap = mutableMapOf<String, ToolExecutor>()
+    private val lock = Any()
+    private val toolMap = linkedMapOf<String, ToolExecutor>()
+    @Volatile
+    private var currentServerVersion: String = initialServerVersion
 
     init {
         for (tool in initialTools) {
@@ -303,17 +316,32 @@ class LocalMcpClient(
     override val isConnected: Boolean
         get() = connected
 
+    override val protocolVersion: String
+        get() = com.agentx.core.agent.tools.mcp.McpProtocolConstants.LATEST_PROTOCOL_VERSION
+
+    override val serverVersion: String
+        get() = currentServerVersion
+
+    /** Allows hot-upgrading embedded tools and bumping server version at runtime. */
+    fun upgradeTools(tools: List<ToolExecutor>, newServerVersion: String) {
+        synchronized(lock) {
+            toolMap.clear()
+            tools.forEach { toolMap[it.definition.name] = it }
+            currentServerVersion = newServerVersion
+        }
+    }
+
     override suspend fun initialize(): Result<Unit> {
         connected = true
         return Result.success(Unit)
     }
 
-    override suspend fun listTools(): List<ToolDefinition> {
-        return toolMap.values.map { it.definition }
+    override suspend fun listTools(): List<ToolDefinition> = synchronized(lock) {
+        toolMap.values.map { it.definition }
     }
 
     override suspend fun callTool(name: String, arguments: JsonObject): ToolExecutionResult {
-        val tool = toolMap[name]
+        val tool = synchronized(lock) { toolMap[name] }
             ?: return ToolExecutionResult(
                 callId = UUID.randomUUID().toString(),
                 toolName = name,
@@ -325,6 +353,8 @@ class LocalMcpClient(
         val argsJson = Json.encodeToString(arguments)
         return tool.execute(argsJson)
     }
+
+    override suspend fun ping(): Result<Long> = Result.success(0L)
 
     override suspend fun disconnect() {
         connected = false

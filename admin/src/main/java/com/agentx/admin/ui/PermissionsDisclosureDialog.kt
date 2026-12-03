@@ -2,7 +2,11 @@ package com.agentx.admin.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,72 +87,98 @@ fun PermissionsDisclosureDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 640.dp)
                 .padding(8.dp),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
         ) {
             Column(
-                modifier = Modifier
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Welcome to $appName",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
                         )
-                        Text(
-                            text = "Permissions & System Capabilities",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
+                        Column {
+                            Text(
+                                text = "Welcome to $appName",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Permissions & System Capabilities",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
                     }
+
+                    Text(
+                        text = "$appName turns your Android device into a local LLM inference server. To enable unrestricted model serving and local networking, please confirm system capabilities:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Memory,
+                        title = "Unrestricted RAM & CPU Execution",
+                        description = "Allocates native RAM memory to load complete GGUF model weights directly into device memory for low-latency local inference."
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Wifi,
+                        title = "Local Network Server (Port 8080)",
+                        description = "Runs an OpenAI-compatible REST server on your local Wi-Fi network so devices on your LAN can query your phone's LLM."
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Storage,
+                        title = "Local Storage & GGUF Model Access",
+                        description = "Discovers and loads GGUF model weights from Downloads or private storage without size restrictions."
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Notifications,
+                        title = "Background Foreground Service",
+                        description = "Keeps the Ktor server and model loaded in memory even when the screen is off or the app is minimized."
+                    )
                 }
 
-                Text(
-                    text = "$appName turns your Android device into a local LLM inference server. To enable unrestricted model serving and local networking, please confirm system capabilities:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Memory,
-                    title = "Unrestricted RAM & CPU Execution",
-                    description = "Allocates native RAM memory to load complete GGUF model weights directly into device memory for low-latency local inference."
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Wifi,
-                    title = "Local Network Server (Port 8080)",
-                    description = "Runs an OpenAI-compatible REST server on your local Wi-Fi network so devices on your LAN can query your phone's LLM."
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Storage,
-                    title = "Local Storage & GGUF Model Access",
-                    description = "Discovers and loads GGUF model weights from Downloads or private storage without size restrictions."
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Notifications,
-                    title = "Background Foreground Service",
-                    description = "Keeps the Ktor server and model loaded in memory even when the screen is off or the app is minimized."
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Allow Access to Downloads (.gguf)", fontWeight = FontWeight.Medium)
+                    }
+                }
 
                 Button(
                     onClick = {

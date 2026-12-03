@@ -12,6 +12,13 @@ import com.agentx.admin.ui.theme.AgentXAdminTheme
 
 class MainActivity : ComponentActivity() {
 
+    private var onResumeStorageRefresh: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        onResumeStorageRefresh?.invoke()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -25,6 +32,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        onResumeStorageRefresh = { viewModel.refreshStorageIfPermitted(this) }
 
         setContent {
             AgentXAdminTheme {

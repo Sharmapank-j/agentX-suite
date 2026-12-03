@@ -33,8 +33,14 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
         private const val KEY_THREADS = "cpu_threads"
         private const val KEY_MLOCK = "enable_mlock"
+        private const val KEY_FLASH_ATTENTION = "flash_attention"
+        private const val KEY_KV_QUANT_Q8 = "kv_quant_q8"
+        private const val KEY_MIN_P = "min_p"
+        private const val KEY_CONTEXT_LENGTH = "context_length"
         private const val KEY_DEFAULT_RESPONSE_STYLE = "default_response_style"
         private const val KEY_DEFAULT_ANSWER_DEPTH = "default_answer_depth"
+        private const val KEY_GPU_OFFLOAD = "gpu_offload_enabled"
+        private const val KEY_GPU_LAYERS = "gpu_layers"
     }
 
     fun loadCloudConfig(): CloudModelConfig {
@@ -125,6 +131,26 @@ class SettingsPreferencesManager(context: Context) {
     fun loadMlock(): Boolean = prefs.getBoolean(KEY_MLOCK, false)
     fun saveMlock(enabled: Boolean) = prefs.edit().putBoolean(KEY_MLOCK, enabled).apply()
 
+    fun loadFlashAttention(): Boolean = prefs.getBoolean(KEY_FLASH_ATTENTION, true)
+    fun saveFlashAttention(enabled: Boolean) = prefs.edit().putBoolean(KEY_FLASH_ATTENTION, enabled).apply()
+
+    fun loadKvQuantQ8(): Boolean = prefs.getBoolean(KEY_KV_QUANT_Q8, true)
+    fun saveKvQuantQ8(enabled: Boolean) = prefs.edit().putBoolean(KEY_KV_QUANT_Q8, enabled).apply()
+
+    fun loadMinP(): Float = prefs.getFloat(KEY_MIN_P, 0.05f).coerceIn(0f, 0.5f)
+    fun saveMinP(minP: Float) = prefs.edit().putFloat(KEY_MIN_P, minP.coerceIn(0f, 0.5f)).apply()
+
+    fun loadContextLength(): Int = prefs.getInt(KEY_CONTEXT_LENGTH, 4096).coerceIn(1024, 8192)
+    fun saveContextLength(ctx: Int) = prefs.edit().putInt(KEY_CONTEXT_LENGTH, ctx.coerceIn(1024, 8192)).apply()
+
+    fun loadGpuOffloadEnabled(): Boolean = prefs.getBoolean(KEY_GPU_OFFLOAD, true)
+    fun saveGpuOffloadEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_GPU_OFFLOAD, enabled).apply()
+
+    fun loadGpuLayers(): Int = prefs.getInt(KEY_GPU_LAYERS, -1)
+    fun saveGpuLayers(layers: Int) = prefs.edit().putInt(KEY_GPU_LAYERS, layers).apply()
+
+    fun effectiveGpuLayers(): Int = if (loadGpuOffloadEnabled()) loadGpuLayers() else 0
+
     fun loadDefaultResponseStyle(): ResponseStyle {
         val styleStr = prefs.getString(KEY_DEFAULT_RESPONSE_STYLE, ResponseStyle.DEFAULT.name)
         return ResponseStyle.fromString(styleStr)
@@ -141,5 +167,43 @@ class SettingsPreferencesManager(context: Context) {
 
     fun saveDefaultAnswerDepth(depth: AnswerDepth) {
         prefs.edit().putString(KEY_DEFAULT_ANSWER_DEPTH, depth.name).apply()
+    }
+
+    fun loadUserProfile(): com.agentx.core.profile.UserProfile {
+        val raw = prefs.getString("user_profile_json", null) ?: return com.agentx.core.profile.UserProfile()
+        return try {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString(com.agentx.core.profile.UserProfile.serializer(), raw)
+        } catch (_: Exception) {
+            com.agentx.core.profile.UserProfile()
+        }
+    }
+
+    fun saveUserProfile(profile: com.agentx.core.profile.UserProfile) {
+        val serialized = kotlinx.serialization.json.Json.encodeToString(
+            com.agentx.core.profile.UserProfile.serializer(),
+            profile.copy(updatedAtMs = System.currentTimeMillis())
+        )
+        prefs.edit().putString("user_profile_json", serialized).apply()
+    }
+
+    fun hasCompletedProfileOnboarding(): Boolean = loadUserProfile().isOnboardingCompleted
+
+    fun loadMcpEndpoints(): List<com.agentx.core.agent.tools.mcp.McpServerEndpointConfig> {
+        val raw = prefs.getString("mcp_endpoints_json", null)
+        return com.agentx.core.context.MemoryAndMcpCoordinator.decodeMcpEndpoints(raw)
+    }
+
+    fun saveMcpEndpoints(endpoints: List<com.agentx.core.agent.tools.mcp.McpServerEndpointConfig>) {
+        prefs.edit().putString(
+            "mcp_endpoints_json",
+            com.agentx.core.context.MemoryAndMcpCoordinator.encodeMcpEndpoints(endpoints)
+        ).apply()
+    }
+
+    fun loadMcpAutoUpdateEnabled(): Boolean = prefs.getBoolean("mcp_auto_update_enabled", true)
+
+    fun saveMcpAutoUpdateEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("mcp_auto_update_enabled", enabled).apply()
     }
 }

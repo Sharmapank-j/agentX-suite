@@ -1,4 +1,4 @@
-# AgentX Suite — Unified Design System Specification (v1.0.0)
+# AgentX Suite — Unified Design System Specification (v1.1.1)
 
 **Status:** Official Production Specification  
 **Framework:** Jetpack Compose + Material Design 3 (M3)  
