@@ -1146,7 +1146,7 @@ private fun ProcessorPerformanceCard(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "Processor & Core Allocation",
+                            "CPU Core Allocation",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium,
                             fontSize = 14.sp,
