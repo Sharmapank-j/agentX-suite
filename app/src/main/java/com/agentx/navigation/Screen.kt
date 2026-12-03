@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -14,6 +15,9 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     // Bottom Nav Destinations
     data object Chat : Screen("chat", "Chat", Icons.AutoMirrored.Filled.Chat)
     data object Agents : Screen("agents", "Agents", Icons.Default.Psychology)
+    data object Profile : Screen("profile", "Profile", Icons.Default.Person)
+
+    // Sidebar / Settings Destinations
     data object Models : Screen("models", "Models", Icons.Default.Folder)
     data object Settings : Screen("settings", "Settings", Icons.Default.Settings)
 
@@ -33,6 +37,6 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     }
 
     companion object {
-        val bottomNavItems = listOf(Chat, Agents, Models, Settings)
+        val bottomNavItems = emptyList<Screen>()
     }
 }

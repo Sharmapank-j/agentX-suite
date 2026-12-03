@@ -328,6 +328,10 @@ static std::string formatChatPrompt(
 
     const bool isPreformatted = (userPrompt.find("<|start_header_id|>") != std::string::npos ||
                                  userPrompt.find("<|im_start|>") != std::string::npos ||
+                                 userPrompt.find("<start_of_turn>") != std::string::npos ||
+                                 userPrompt.find("<|user|>") != std::string::npos ||
+                                 userPrompt.find("<|system|>") != std::string::npos ||
+                                 userPrompt.find("<|assistant|>") != std::string::npos ||
                                  userPrompt.find("[INST]") != std::string::npos);
     if (isPreformatted) {
         return userPrompt;
@@ -410,9 +414,12 @@ static llama_sampler * createSamplerChain(
             LOGE("Invalid GBNF grammar supplied; continuing unconstrained.");
         }
     }
-    if (repetitionPenalty > 1.0f) {
+    const float effectiveRepeatPenalty = repetitionPenalty > 1.0f ? repetitionPenalty : 1.12f;
+    if (grammarStr.empty() || repetitionPenalty > 1.0f) {
         const int32_t n_vocab = llama_vocab_n_tokens(vocab);
-        llama_sampler_chain_add(sampler, llama_sampler_init_penalties(n_vocab, 64, repetitionPenalty, 0.0f, 0.0f));
+        llama_sampler_chain_add(
+            sampler,
+            llama_sampler_init_penalties(n_vocab, 256, effectiveRepeatPenalty, 0.12f, 0.08f));
     }
     if (topK > 0) {
         llama_sampler_chain_add(sampler, llama_sampler_init_top_k(std::max(1, static_cast<int>(topK))));
@@ -429,6 +436,32 @@ static llama_sampler * createSamplerChain(
         llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
     }
     return sampler;
+}
+
+static bool hasRepetitionLoop(const std::string & text) {
+    const size_t len = text.size();
+    const size_t maxLongSpan = std::min<size_t>(260, len / 3);
+    for (size_t span = 36; span <= maxLongSpan; ++span) {
+        const size_t a = len - span;
+        const size_t b = a - span;
+        const size_t c = b - span;
+        if (text.compare(a, span, text, b, span) == 0 &&
+            text.compare(b, span, text, c, span) == 0) {
+            return true;
+        }
+    }
+    const size_t maxShortSpan = std::min<size_t>(35, len / 5);
+    for (size_t span = 14; span <= maxShortSpan; ++span) {
+        bool allSame = true;
+        for (size_t k = 1; k < 5; ++k) {
+            if (text.compare(len - span, span, text, len - span * (k + 1), span) != 0) {
+                allSame = false;
+                break;
+            }
+        }
+        if (allSame) return true;
+    }
+    return false;
 }
 
 static bool hitStopSequenceTail(
@@ -503,6 +536,11 @@ static jint runGenerationLoop(
                 if (hitStopSequenceTail(totalGeneratedText, pieceStr, stopSequences)) {
                     utf8Buffer.clear();
                     LOGI("Stop sequence encountered; terminating generation.");
+                    break;
+                }
+                if (hasRepetitionLoop(totalGeneratedText)) {
+                    utf8Buffer.clear();
+                    LOGI("Repetition loop detected at step %d; terminating generation.", i);
                     break;
                 }
 

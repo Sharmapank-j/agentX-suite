@@ -1237,6 +1237,7 @@ Run directly offline without invoking the LLM:
         }
 
         val buffer = StringBuilder()
+        val repetitionGuard = com.agentx.core.inference.util.StreamingRepetitionGuard()
         val startTime = System.currentTimeMillis()
         var tokenCount = 0
         var lastDbUpdateTime = System.currentTimeMillis()
@@ -1255,6 +1256,10 @@ Run directly offline without invoking the LLM:
 
         try {
             var firstTokenTime = 0L
+            val stopSeqs = (extendedConfig.stopSequences + listOf(
+                "<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<|eot_id|>", "<|end|>", "</s>",
+                "\nUser:", "\nAssistant:"
+            )).distinct()
             inferenceEngine.generate(
                 InferenceRequest(
                     prompt = extendedConfig.formatPrompt(contextualPrompt),
@@ -1264,9 +1269,9 @@ Run directly offline without invoking the LLM:
                     topP = activeModelConfig?.topP ?: agent?.topP ?: 0.9f,
                     topK = extendedConfig.topK,
                     minP = preferencesManager?.loadMinP() ?: 0.05f,
-                    repeatPenalty = extendedConfig.repetitionPenalty,
+                    repeatPenalty = extendedConfig.repetitionPenalty.coerceAtLeast(1.12f),
                     seed = extendedConfig.seed,
-                    stopSequences = extendedConfig.stopSequences,
+                    stopSequences = stopSeqs,
                     imageBase64 = imageBase64,
                     imageMimeType = attachmentMime ?: "image/jpeg",
                     grammar = extendedConfig.toGrammar()
@@ -1274,9 +1279,29 @@ Run directly offline without invoking the LLM:
             ).collect { event ->
                 when (event) {
                     is GenerationEvent.Token -> {
+                        if (repetitionGuard.loopDetected) return@collect
                         if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
-                        buffer.append(event.text)
+                        val shouldContinue = repetitionGuard.append(event.text)
+                        buffer.clear()
+                        buffer.append(repetitionGuard.cleanText())
                         tokenCount++
+                        if (!shouldContinue) {
+                            runCatching { inferenceEngine.stopGeneration() }
+                            assistantMsg = assistantMsg.copy(
+                                content = buffer.toString(),
+                                tokenCount = tokenCount,
+                                status = MessageStatus.COMPLETED
+                            )
+                            if (_currentConversationId.value == convId) {
+                                _messages.value = _messages.value.map {
+                                    if (it.id == assistantMsg.id) assistantMsg else it
+                                }
+                            }
+                            updateMessageIfDurable(assistantMsg)
+                            _isStreaming.value = false
+                            _liveMetrics.value = _liveMetrics.value.copy(isLive = false, phaseLabel = "Done")
+                            return@collect
+                        }
 
                         val now = System.currentTimeMillis()
                         if (now - lastUiUpdateTime >= 40L || tokenCount <= 3) {

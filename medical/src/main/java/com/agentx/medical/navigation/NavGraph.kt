@@ -9,6 +9,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
@@ -37,6 +38,7 @@ import com.agentx.medical.feature.chat.ChatViewModel
 import com.agentx.medical.feature.models.ModelConfigScreen
 import com.agentx.medical.feature.models.ModelsScreen
 import com.agentx.medical.feature.models.ModelsViewModel
+import com.agentx.medical.feature.profile.ProfileScreen
 import com.agentx.medical.feature.settings.ExecutionMonitorScreen
 import com.agentx.medical.feature.settings.SettingsScreen
 import com.agentx.medical.feature.settings.SettingsViewModel
@@ -64,40 +66,6 @@ fun AgentXMedicalNavGraph(
     val isBottomBarVisible = Screen.bottomNavItems.any { it.route == currentRoute } && !isImeVisible
 
     Scaffold(
-        bottomBar = {
-            if (isBottomBarVisible) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    Screen.bottomNavItems.forEach { screen ->
-                        NavigationBarItem(
-                            icon = {
-                                screen.icon?.let {
-                                    Icon(imageVector = it, contentDescription = null)
-                                }
-                            },
-                            label = { Text(screen.title) },
-                            colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = MaterialTheme.colorScheme.primary,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            selected = currentRoute == screen.route,
-                            onClick = {
-                                navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        },
         modifier = modifier
     ) { paddingValues ->
         NavHost(
@@ -115,7 +83,10 @@ fun AgentXMedicalNavGraph(
             composable(Screen.Chat.route) {
                 ChatScreen(
                     viewModel = chatViewModel,
-                    onNavigateToMonitor = { navController.navigate(Screen.ExecutionMonitor.route) }
+                    onNavigateToMonitor = { navController.navigate(Screen.ExecutionMonitor.route) },
+                    onNavigateToAgents = { navController.navigate(Screen.Agents.route) },
+                    onNavigateToProfile = { navController.navigate(Screen.Profile.route) },
+                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
                 )
             }
 
@@ -128,26 +99,39 @@ fun AgentXMedicalNavGraph(
                     },
                     onNavigateToTeamBuilder = {
                         navController.navigate(Screen.TeamBuilder.createRoute(null))
-                    }
+                    },
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 
-            // 3. Models
+            // 3. Profile
+            composable(Screen.Profile.route) {
+                ProfileScreen(
+                    viewModel = settingsViewModel,
+                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+
+            // 4. Models (opened from Settings)
             composable(Screen.Models.route) {
                 ModelsScreen(
                     viewModel = modelsViewModel,
                     onNavigateToModelConfig = { modelId ->
                         navController.navigate(Screen.ModelConfiguration.createRoute(modelId))
-                    }
+                    },
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 
-            // 4. Settings
+            // 5. Settings (opened from Sidebar or Profile)
             composable(Screen.Settings.route) {
                 SettingsScreen(
                     viewModel = settingsViewModel,
                     onNavigateToPermissions = { navController.navigate(Screen.ToolPermissions.route) },
-                    onNavigateToMonitor = { navController.navigate(Screen.ExecutionMonitor.route) }
+                    onNavigateToMonitor = { navController.navigate(Screen.ExecutionMonitor.route) },
+                    onNavigateToModels = { navController.navigate(Screen.Models.route) },
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 

@@ -104,6 +104,7 @@ import java.io.File
 fun ModelsScreen(
     viewModel: ModelsViewModel,
     onNavigateToModelConfig: (String) -> Unit,
+    onNavigateBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -134,7 +135,17 @@ fun ModelsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Model Hub & Native Engine", fontWeight = FontWeight.Bold) }
+                title = { Text("Model Hub & Native Engine", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    if (onNavigateBack != null) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back"
+                            )
+                        }
+                    }
+                }
             )
         },
         floatingActionButton = {

@@ -46,6 +46,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -238,6 +241,9 @@ private val WA_THINK_SURFACE: Color @Composable get() = LocalChatPalette.current
 fun ChatScreen(
     viewModel: ChatViewModel,
     onNavigateToMonitor: () -> Unit,
+    onNavigateToAgents: () -> Unit = {},
+    onNavigateToProfile: () -> Unit = {},
+    onNavigateToSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -669,8 +675,65 @@ fun ChatScreen(
                     }
                 }
 
-                // Drawer Bottom — model name + status row
+                // Drawer Bottom — Agents, Profile & Settings + active model status row
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                NavigationDrawerItem(
+                    icon = {
+                        Icon(
+                            Icons.Default.Psychology,
+                            contentDescription = "Agents",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    label = { Text("Agents & Teams", fontWeight = FontWeight.Medium) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToAgents()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    icon = {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = "Profile",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    label = { Text("Profile", fontWeight = FontWeight.Medium) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToProfile()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    icon = {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    label = {
+                        Column {
+                            Text("Settings", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Models, runtime & privacy",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToSettings()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2051,28 +2114,31 @@ fun ChatInputBar(
             // Subtle separator line
 
 
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = webSearchEnabled,
                         onClick = onToggleWebSearch,
+                        modifier = Modifier.height(30.dp),
                         label = { Text("Web Search", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = autoToolsEnabled,
                         onClick = onToggleAutoTools,
+                        modifier = Modifier.height(30.dp),
                         label = { Text("Auto Tools", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = false,
                         onClick = onStartVoiceMode,
+                        modifier = Modifier.height(30.dp),
                         label = { Text("Voice Mode", fontSize = 11.sp) }
                     )
                 }
