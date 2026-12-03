@@ -67,39 +67,9 @@ object MathEvaluator {
     fun evaluate(expression: String): String {
         val expr = expression.trim()
         return try {
-            val sanitized = expr.replace(" ", "")
-            when {
-                sanitized.contains("+") -> {
-                    val parts = sanitized.split("+")
-                    val sum = parts.sumOf { it.toDoubleOrNull() ?: 0.0 }
-                    "## Math Result\n\n• Expression: `$expr`\n• Result: **$sum**"
-                }
-                sanitized.contains("*") -> {
-                    val parts = sanitized.split("*")
-                    val prod = parts.fold(1.0) { acc, s -> acc * (s.toDoubleOrNull() ?: 1.0) }
-                    "## Math Result\n\n• Expression: `$expr`\n• Result: **$prod**"
-                }
-                sanitized.contains("-") -> {
-                    val parts = sanitized.split("-")
-                    val first = parts[0].toDoubleOrNull() ?: 0.0
-                    val diff = parts.drop(1).fold(first) { acc, s -> acc - (s.toDoubleOrNull() ?: 0.0) }
-                    "## Math Result\n\n• Expression: `$expr`\n• Result: **$diff**"
-                }
-                sanitized.contains("/") -> {
-                    val parts = sanitized.split("/")
-                    val first = parts[0].toDoubleOrNull() ?: 0.0
-                    val div = parts.drop(1).fold(first) { acc, s ->
-                        val d = s.toDoubleOrNull() ?: 1.0
-                        if (d == 0.0) return "Error: Division by zero"
-                        acc / d
-                    }
-                    "## Math Result\n\n• Expression: `$expr`\n• Result: **$div**"
-                }
-                else -> {
-                    val num = expr.toDoubleOrNull() ?: return "Unable to parse numeric expression: $expr"
-                    "## Math Result\n\n• Expression: `$expr`\n• Result: **$num**"
-                }
-            }
+            val res = com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression(expr)
+            val display = if (res % 1.0 == 0.0 && kotlin.math.abs(res) < 1e15) res.toLong().toString() else res.toString()
+            "## Math Result\n\n• Expression: `$expr`\n• Result: **$display**"
         } catch (e: Exception) {
             "Math evaluation failed: ${e.message}"
         }
@@ -500,17 +470,18 @@ class AutonomousToolExecutor : ToolExecutor {
                     val rt = Runtime.getRuntime()
                     val totalMem = rt.totalMemory()
                     val freeMem = rt.freeMemory()
-                    val maxMem = rt.maxMemory()
-                    val usedMem = totalMem - freeMem
-                    val totalMb = totalMem.toDouble() / (1024.0 * 1024.0)
-                    val freeMb = freeMem.toDouble() / (1024.0 * 1024.0)
+                    val maxMem = rt.maxMemory().coerceAtLeast(totalMem)
+                    val usedMem = (totalMem - freeMem).coerceAtLeast(0L)
+                    val headroomMem = (maxMem - usedMem).coerceAtLeast(0L)
+                    val usedMb = usedMem.toDouble() / (1024.0 * 1024.0)
+                    val headroomMb = headroomMem.toDouble() / (1024.0 * 1024.0)
                     val maxMb = maxMem.toDouble() / (1024.0 * 1024.0)
                     val out = """
 ## Memory (RAM) Status
-• JVM Heap Allocated: **${String.format(Locale.US, "%.1f", totalMb)} MB**
-• JVM Heap Free: **${String.format(Locale.US, "%.1f", freeMb)} MB**
+• JVM Heap Used: **${String.format(Locale.US, "%.1f", usedMb)} MB**
+• JVM Heap Available: **${String.format(Locale.US, "%.1f", headroomMb)} MB**
 • JVM Max Heap: **${String.format(Locale.US, "%.1f", maxMb)} MB**
-• Memory Pressure: **${if (freeMem < totalMem * 0.15) "HIGH (Low Memory Alert)" else "NORMAL"}**
+• Memory Pressure: **${if (headroomMem < maxMem * 0.15) "HIGH (Low Memory Alert)" else "NORMAL"}**
                     """.trimIndent()
                     ToolCallResult(toolId, out, true)
                 }

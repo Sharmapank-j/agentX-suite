@@ -35,16 +35,20 @@ import java.net.URL
 
 import com.agentx.core.agent.tools.mcp.HttpMcpClient
 import com.agentx.core.agent.tools.mcp.McpServerDescriptor
+import com.agentx.core.agent.tools.mcp.McpServerEndpointConfig
 import com.agentx.core.agent.tools.mcp.McpServerRegistry
+import com.agentx.core.agent.tools.mcp.McpSyncEvent
 import com.agentx.core.inference.InferenceEngine
 import com.agentx.core.inference.ModelConfig
 import com.agentx.core.inference.ModelLifecycleState
 import com.agentx.core.inference.ModelStatus
 import com.agentx.core.memory.DefaultLongTermMemoryManager
 import com.agentx.core.memory.MemoryEntry
+import com.agentx.core.memory.MemoryTier
 import com.agentx.data.repository.ModelRepository
 import com.agentx.domain.models.GGUFModel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 
 data class GatewayServerInfo(
     val status: String = "online",
@@ -64,6 +68,14 @@ data class SettingsUiState(
     val hapticFeedback: Boolean = true,
     val maxCpuThreads: Int = 4,
     val enableMlock: Boolean = false,
+    val flashAttentionEnabled: Boolean = true,
+    val kvQuantQ8Enabled: Boolean = true,
+    val minP: Float = 0.05f,
+    val contextLength: Int = 4096,
+    val gpuOffloadEnabled: Boolean = true,
+    val gpuLayers: Int = -1,
+    val gpuOffloadSupported: Boolean = false,
+    val engineBanner: String = "",
     val cloudConfig: CloudModelConfig = CloudModelConfig(),
     val cloudTestResult: String? = null,
     val isTestingConnection: Boolean = false,
@@ -77,13 +89,26 @@ data class SettingsUiState(
     val multimodalQuality: String = "BALANCED",
     val multimodalInputEnabled: Boolean = true,
     val mcpServers: List<McpServerDescriptor> = emptyList(),
+    val mcpSyncEvents: List<McpSyncEvent> = emptyList(),
+    val isMcpAutoUpdateEnabled: Boolean = true,
+    val isMcpSyncing: Boolean = false,
     val storedMemories: List<MemoryEntry> = emptyList(),
     val pairingCodeInput: String = "",
     val isPairing: Boolean = false,
     val pairingMessage: String? = null,
     val isPairingSuccess: Boolean = false,
-    val pairedServerName: String? = null
-)
+    val pairedServerName: String? = null,
+    val userProfile: com.agentx.core.profile.UserProfile = com.agentx.core.profile.UserProfile()
+) {
+    val instantMemories: List<MemoryEntry>
+        get() = storedMemories.filter { it.resolvedTier == MemoryTier.INSTANT }
+
+    val recentMemories: List<MemoryEntry>
+        get() = storedMemories.filter { it.resolvedTier == MemoryTier.RECENT }
+
+    val remoteMemories: List<MemoryEntry>
+        get() = storedMemories.filter { it.resolvedTier == MemoryTier.REMOTE }
+}
 
 class SettingsViewModel(
     private val toolRepository: ToolRepository,
@@ -95,17 +120,25 @@ class SettingsViewModel(
     private val modelRepository: ModelRepository? = null,
     private val inferenceEngine: InferenceEngine? = null,
     private val memoryManager: DefaultLongTermMemoryManager? = null,
-    private val mcpRegistry: McpServerRegistry? = null
+    private val mcpRegistry: McpServerRegistry? = null,
+    private val conversationRepository: com.agentx.data.repository.ConversationRepository? = null
 ) : ViewModel() {
 
     private val _darkTheme = MutableStateFlow(preferencesManager?.loadDarkTheme() ?: true)
     private val _hapticFeedback = MutableStateFlow(preferencesManager?.loadHapticFeedback() ?: true)
     private val _threads = MutableStateFlow(preferencesManager?.loadThreads() ?: 4)
     private val _mlock = MutableStateFlow(preferencesManager?.loadMlock() ?: false)
+    private val _flashAttention = MutableStateFlow(preferencesManager?.loadFlashAttention() ?: true)
+    private val _kvQuantQ8 = MutableStateFlow(preferencesManager?.loadKvQuantQ8() ?: true)
+    private val _minP = MutableStateFlow(preferencesManager?.loadMinP() ?: 0.05f)
+    private val _contextLength = MutableStateFlow(preferencesManager?.loadContextLength() ?: 4096)
+    private val _gpuOffloadEnabled = MutableStateFlow(preferencesManager?.loadGpuOffloadEnabled() ?: true)
+    private val _gpuLayers = MutableStateFlow(preferencesManager?.loadGpuLayers() ?: -1)
     private val _multimodalQuality = MutableStateFlow(preferencesManager?.loadMultimodalQuality() ?: "BALANCED")
     private val _multimodalInputEnabled = MutableStateFlow(preferencesManager?.loadMultimodalInputEnabled() ?: true)
     private val _modelStatus = MutableStateFlow(inferenceEngine?.getModelStatus() ?: ModelStatus(ModelLifecycleState.NOT_LOADED))
     private val _storedMemories = MutableStateFlow<List<MemoryEntry>>(emptyList())
+    private val _isMcpSyncing = MutableStateFlow(false)
     private val _cloudConfig = MutableStateFlow(
         preferencesManager?.loadCloudConfig() ?: hybridInferenceEngine?.cloudEngine?.config ?: CloudModelConfig()
     )
@@ -142,21 +175,55 @@ class SettingsViewModel(
         CloudGatewayState(testing, fetching, models, info, hubs)
     }
 
+    private data class EngineTuningPrefs(
+        val flashAttention: Boolean,
+        val kvQuantQ8: Boolean,
+        val minP: Float,
+        val contextLength: Int,
+        val gpuOffloadEnabled: Boolean,
+        val gpuLayers: Int
+    )
+
+    private val engineTuningFlow = combine(
+        combine(_flashAttention, _kvQuantQ8, _minP, _contextLength) { fa, kv, minP, ctx ->
+            listOf(fa, kv, minP, ctx)
+        },
+        _gpuOffloadEnabled,
+        _gpuLayers
+    ) { base, gpuOn, layers ->
+        EngineTuningPrefs(
+            flashAttention = base[0] as Boolean,
+            kvQuantQ8 = base[1] as Boolean,
+            minP = base[2] as Float,
+            contextLength = base[3] as Int,
+            gpuOffloadEnabled = gpuOn,
+            gpuLayers = layers
+        )
+    }
+
     private val preferencesFlow = combine(
         _darkTheme,
         _hapticFeedback,
         _threads,
         _mlock,
         _cloudConfig,
-        _cloudTestResult
+        _cloudTestResult,
+        engineTuningFlow
     ) { args ->
+        val enginePrefs = args[6] as EngineTuningPrefs
         SettingsPreferences(
             darkTheme = args[0] as Boolean,
             hapticFeedback = args[1] as Boolean,
             threads = args[2] as Int,
             mlock = args[3] as Boolean,
             cloudConfig = args[4] as CloudModelConfig,
-            cloudTestResult = args[5] as? String
+            cloudTestResult = args[5] as? String,
+            flashAttention = enginePrefs.flashAttention,
+            kvQuantQ8 = enginePrefs.kvQuantQ8,
+            minP = enginePrefs.minP,
+            contextLength = enginePrefs.contextLength,
+            gpuOffloadEnabled = enginePrefs.gpuOffloadEnabled,
+            gpuLayers = enginePrefs.gpuLayers
         )
     }
 
@@ -166,7 +233,13 @@ class SettingsViewModel(
         val threads: Int,
         val mlock: Boolean,
         val cloudConfig: CloudModelConfig,
-        val cloudTestResult: String?
+        val cloudTestResult: String?,
+        val flashAttention: Boolean,
+        val kvQuantQ8: Boolean,
+        val minP: Float,
+        val contextLength: Int,
+        val gpuOffloadEnabled: Boolean,
+        val gpuLayers: Int
     )
 
     private val executionFlow: StateFlow<ExecutionState> =
@@ -193,33 +266,57 @@ class SettingsViewModel(
         )
     }
 
+    private data class McpUiState(
+        val servers: List<McpServerDescriptor> = emptyList(),
+        val events: List<McpSyncEvent> = emptyList(),
+        val autoUpdate: Boolean = true,
+        val isSyncing: Boolean = false
+    )
+
+    private val mcpUiFlow = combine(
+        mcpRegistry?.serverDescriptors ?: flowOf(emptyList()),
+        mcpRegistry?.syncEvents ?: flowOf(emptyList()),
+        mcpRegistry?.isAutoUpdateEnabled ?: flowOf(preferencesManager?.loadMcpAutoUpdateEnabled() ?: true),
+        _isMcpSyncing
+    ) { servers, events, autoUpd, syncing ->
+        McpUiState(servers, events, autoUpd, syncing)
+    }
+
     private data class RuntimeSubsystemState(
         val activeModel: GGUFModel?,
         val allModels: List<GGUFModel>,
         val modelStatus: ModelStatus,
         val multimodalQuality: String,
         val multimodalInputEnabled: Boolean,
-        val mcpServers: List<McpServerDescriptor>,
-        val memories: List<MemoryEntry>
+        val mcpUi: McpUiState,
+        val memories: List<MemoryEntry>,
+        val userProfile: com.agentx.core.profile.UserProfile
+    )
+
+    private val _userProfile = MutableStateFlow(
+        preferencesManager?.loadUserProfile() ?: com.agentx.core.profile.UserProfile()
     )
 
     private val runtimeSubsystemFlow = combine(
-        modelRepository?.getActiveModel() ?: kotlinx.coroutines.flow.flowOf(null),
-        modelRepository?.getAllModels() ?: kotlinx.coroutines.flow.flowOf(emptyList()),
-        _modelStatus,
-        _multimodalQuality,
-        _multimodalInputEnabled
-    ) { activeModel, allModels, modelStatus, quality, inputEnabled ->
-        val mcpList = mcpRegistry?.serverDescriptors?.value ?: emptyList()
-        val memList = _storedMemories.value
+        combine(
+            modelRepository?.getActiveModel() ?: flowOf(null),
+            modelRepository?.getAllModels() ?: flowOf(emptyList()),
+            _modelStatus
+        ) { a, b, c -> Triple(a, b, c) },
+        combine(_multimodalQuality, _multimodalInputEnabled) { q, i -> q to i },
+        mcpUiFlow,
+        _storedMemories,
+        _userProfile
+    ) { (activeModel, allModels, modelStatus), (quality, inputEnabled), mcpUi, memList, userProfile ->
         RuntimeSubsystemState(
             activeModel = activeModel,
             allModels = allModels,
             modelStatus = modelStatus,
             multimodalQuality = quality,
             multimodalInputEnabled = inputEnabled,
-            mcpServers = mcpList,
-            memories = memList
+            mcpUi = mcpUi,
+            memories = memList,
+            userProfile = userProfile
         )
     }
 
@@ -231,6 +328,7 @@ class SettingsViewModel(
     ) { core, prefs, gw, runtime ->
         SettingsUiState(
             tools = core.tools,
+            userProfile = runtime.userProfile,
             permissions = core.permissions,
             executions = core.executions,
             activeExecutionState = core.activeExecutionState,
@@ -238,6 +336,21 @@ class SettingsViewModel(
             hapticFeedback = prefs.hapticFeedback,
             maxCpuThreads = prefs.threads,
             enableMlock = prefs.mlock,
+            flashAttentionEnabled = prefs.flashAttention,
+            kvQuantQ8Enabled = prefs.kvQuantQ8,
+            minP = prefs.minP,
+            contextLength = prefs.contextLength,
+            gpuOffloadEnabled = prefs.gpuOffloadEnabled,
+            gpuLayers = prefs.gpuLayers,
+            gpuOffloadSupported = runtime.modelStatus.gpuOffloadSupported || (
+                com.agentx.core.inference.llamacpp.LlamaCppNativeBridge.isNativeLoaded &&
+                    runCatching { com.agentx.core.inference.llamacpp.LlamaCppNativeBridge.nativeIsGpuOffloadSupported() }.getOrDefault(false)
+                ),
+            engineBanner = runtime.modelStatus.engineBanner.ifBlank {
+                if (com.agentx.core.inference.llamacpp.LlamaCppNativeBridge.isNativeLoaded) {
+                    try { com.agentx.core.inference.llamacpp.LlamaCppNativeBridge.nativeGetEngineBanner() } catch (_: Throwable) { "" }
+                } else ""
+            },
             cloudConfig = prefs.cloudConfig,
             cloudTestResult = prefs.cloudTestResult,
             isTestingConnection = gw.isTesting,
@@ -250,7 +363,10 @@ class SettingsViewModel(
             modelStatus = runtime.modelStatus,
             multimodalQuality = runtime.multimodalQuality,
             multimodalInputEnabled = runtime.multimodalInputEnabled,
-            mcpServers = runtime.mcpServers,
+            mcpServers = runtime.mcpUi.servers,
+            mcpSyncEvents = runtime.mcpUi.events,
+            isMcpAutoUpdateEnabled = runtime.mcpUi.autoUpdate,
+            isMcpSyncing = runtime.mcpUi.isSyncing,
             storedMemories = runtime.memories,
             pairingCodeInput = _pairingCodeInput.value,
             isPairing = _isPairing.value,
@@ -308,8 +424,11 @@ class SettingsViewModel(
                     ModelConfig(
                         modelId = model.id,
                         modelPath = model.filePath,
-                        contextLength = model.contextLength,
-                        threads = _threads.value
+                        contextLength = _contextLength.value.coerceIn(512, 8192),
+                        threads = _threads.value,
+                        gpuLayers = if (_gpuOffloadEnabled.value) _gpuLayers.value else 0,
+                        flashAttention = _flashAttention.value,
+                        kvQuantQ8 = _kvQuantQ8.value
                     )
                 )
             } catch (_: Exception) {}
@@ -333,11 +452,68 @@ class SettingsViewModel(
         }
     }
 
-    fun registerRemoteMcpServer(serverName: String, endpointUrl: String) {
+    fun registerRemoteMcpServer(serverName: String, endpointUrl: String, authToken: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            val client = HttpMcpClient(serverName = serverName, endpointUrl = endpointUrl)
-            mcpRegistry?.registerServer(client, endpointUrl = endpointUrl, isLocal = false)
+            _isMcpSyncing.value = true
+            try {
+                mcpRegistry?.registerOrUpgradeEndpoint(
+                    McpServerEndpointConfig(
+                        name = serverName,
+                        endpointUrl = endpointUrl,
+                        authToken = authToken?.takeIf { it.isNotBlank() },
+                        autoUpdate = true
+                    )
+                )
+                refreshMemoriesNow()
+            } finally {
+                _isMcpSyncing.value = false
+            }
         }
+    }
+
+    fun syncAllMcpNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isMcpSyncing.value = true
+            try {
+                mcpRegistry?.syncAllServers(force = true)
+                refreshMemoriesNow()
+            } finally {
+                _isMcpSyncing.value = false
+            }
+        }
+    }
+
+    fun connectServeHubMcp() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isMcpSyncing.value = true
+            try {
+                val cfg = _cloudConfig.value
+                com.agentx.core.context.MemoryAndMcpCoordinator.connectOrUpgradeServeHubMcp(
+                    mcpRegistry = mcpRegistry,
+                    gatewayBaseUrl = cfg.customBaseUrl,
+                    apiKey = cfg.gatewayApiKey
+                )
+                refreshMemoriesNow()
+            } finally {
+                _isMcpSyncing.value = false
+            }
+        }
+    }
+
+    fun unregisterMcpServer(serverName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            mcpRegistry?.unregisterServer(serverName)
+            refreshMemoriesNow()
+        }
+    }
+
+    fun toggleMcpAutoUpdate(enabled: Boolean) {
+        preferencesManager?.saveMcpAutoUpdateEnabled(enabled)
+        mcpRegistry?.setGlobalAutoUpdate(enabled)
+    }
+
+    private suspend fun refreshMemoriesNow() {
+        _storedMemories.value = memoryManager?.getAll() ?: emptyList()
     }
 
     fun startLanDiscovery() {
@@ -359,6 +535,18 @@ class SettingsViewModel(
         hybridInferenceEngine?.inferenceMode = mode
         hybridInferenceEngine?.cloudEngine?.config = updated
         preferencesManager?.saveCloudConfig(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            mcpRegistry?.reconcilePolicyAndMemory()
+            refreshMemoriesNow()
+        }
+    }
+
+    fun applyCloudPreset(preset: com.agentx.core.inference.CloudProviderPreset) {
+        updateCloudConfig(
+            provider = preset.provider,
+            modelName = preset.defaultModel,
+            customBaseUrl = preset.defaultBaseUrl
+        )
     }
 
     fun updateCloudConfig(
@@ -581,6 +769,53 @@ class SettingsViewModel(
         preferencesManager?.saveMlock(enabled)
     }
 
+    fun setFlashAttentionEnabled(enabled: Boolean) {
+        _flashAttention.value = enabled
+        preferencesManager?.saveFlashAttention(enabled)
+        if (_modelStatus.value.state == ModelLifecycleState.LOADED) {
+            loadActiveModelIntoRam()
+        }
+    }
+
+    fun setKvQuantQ8Enabled(enabled: Boolean) {
+        _kvQuantQ8.value = enabled
+        preferencesManager?.saveKvQuantQ8(enabled)
+        if (_modelStatus.value.state == ModelLifecycleState.LOADED) {
+            loadActiveModelIntoRam()
+        }
+    }
+
+    fun setMinP(value: Float) {
+        val clamped = value.coerceIn(0f, 0.5f)
+        _minP.value = clamped
+        preferencesManager?.saveMinP(clamped)
+    }
+
+    fun setContextLength(tokens: Int) {
+        val clamped = tokens.coerceIn(1024, 8192)
+        _contextLength.value = clamped
+        preferencesManager?.saveContextLength(clamped)
+        if (_modelStatus.value.state == ModelLifecycleState.LOADED) {
+            loadActiveModelIntoRam()
+        }
+    }
+
+    fun setGpuOffloadEnabled(enabled: Boolean) {
+        _gpuOffloadEnabled.value = enabled
+        preferencesManager?.saveGpuOffloadEnabled(enabled)
+        if (_modelStatus.value.state == ModelLifecycleState.LOADED) {
+            loadActiveModelIntoRam()
+        }
+    }
+
+    fun setGpuLayers(layers: Int) {
+        _gpuLayers.value = layers
+        preferencesManager?.saveGpuLayers(layers)
+        if (_gpuOffloadEnabled.value && _modelStatus.value.state == ModelLifecycleState.LOADED) {
+            loadActiveModelIntoRam()
+        }
+    }
+
     fun onPairingCodeInputChanged(code: String) {
         _pairingCodeInput.value = code
     }
@@ -669,5 +904,60 @@ class SettingsViewModel(
         _pairingMessage.value = "Paired to ${payload.serverName}! Verifying gateway..."
         _isPairing.value = false
         testCloudConnection()
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class BackupBundle(
+        val app: String = "AgentX",
+        val exportedAtMs: Long = System.currentTimeMillis(),
+        val memoriesJson: String = "[]",
+        val conversations: List<com.agentx.domain.models.Conversation> = emptyList(),
+        val messages: List<com.agentx.domain.models.Message> = emptyList()
+    )
+
+    fun saveUserProfile(profile: com.agentx.core.profile.UserProfile) {
+        val finalized = profile.copy(
+            isOnboardingCompleted = true,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        _userProfile.value = finalized
+        preferencesManager?.saveUserProfile(finalized)
+        viewModelScope.launch(Dispatchers.IO) {
+            finalized.toMemoryEntries().forEach { entry ->
+                memoryManager?.store(entry)
+            }
+            _storedMemories.value = memoryManager?.getAll() ?: emptyList()
+        }
+    }
+
+    suspend fun exportEncryptedBackup(passphrase: String): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            val convs = conversationRepository?.getAllConversations()?.first() ?: emptyList()
+            val msgs = convs.flatMap { c ->
+                conversationRepository?.getMessagesForConversation(c.id)?.first() ?: emptyList()
+            }
+            val bundle = BackupBundle(
+                memoriesJson = memoryManager?.exportJson() ?: "[]",
+                conversations = convs,
+                messages = msgs
+            )
+            val payload = Json.encodeToString(BackupBundle.serializer(), bundle)
+            com.agentx.core.security.EncryptedBackupCodec.encrypt(payload, passphrase)
+        }
+    }
+
+    suspend fun importEncryptedBackup(bytes: ByteArray, passphrase: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = com.agentx.core.security.EncryptedBackupCodec.decrypt(bytes, passphrase)
+            val bundle = Json { ignoreUnknownKeys = true }.decodeFromString(BackupBundle.serializer(), raw)
+            var memCount = 0
+            if (bundle.memoriesJson.isNotBlank() && memoryManager != null) {
+                memCount = memoryManager.importJson(bundle.memoriesJson)
+                _storedMemories.value = memoryManager.getAll()
+            }
+            bundle.conversations.forEach { conversationRepository?.createConversation(it) }
+            bundle.messages.forEach { conversationRepository?.sendMessage(it) }
+            "Restored ${bundle.conversations.size} chats, ${bundle.messages.size} messages, $memCount memories."
+        }
     }
 }

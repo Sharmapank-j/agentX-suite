@@ -43,7 +43,9 @@ data class ConversationEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "active_agent_id") val activeAgentId: String? = null,
     @ColumnInfo(name = "active_team_id") val activeTeamId: String? = null,
-    @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false
+    @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
+    @ColumnInfo(name = "folder_name") val folderName: String? = null,
+    @ColumnInfo(name = "is_archived") val isArchived: Boolean = false
 )
 
 @Entity(

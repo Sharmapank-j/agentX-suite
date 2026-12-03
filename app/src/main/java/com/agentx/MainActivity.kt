@@ -7,6 +7,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.agentx.feature.agents.AgentsViewModel
@@ -18,6 +21,13 @@ import com.agentx.navigation.AgentXNavGraph
 import com.agentx.ui.theme.AgentXTheme
 
 class MainActivity : ComponentActivity() {
+
+    private var onResumeStorageRefresh: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        onResumeStorageRefresh?.invoke()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -37,7 +47,11 @@ class MainActivity : ComponentActivity() {
                         app.clinicalSupervisor,
                         app.executionQueue,
                         app.memoryManager,
-                        app.gatewayHeartbeatMonitor
+                        app.gatewayHeartbeatMonitor,
+                        preferencesManager = app.preferencesManager,
+                        ragEngine = app.ragEngine,
+                        mcpRegistry = app.mcpServerRegistry,
+                        coreToolRegistry = app.coreToolRegistry
                     ) as T
                 }
             }
@@ -85,15 +99,19 @@ class MainActivity : ComponentActivity() {
                         app.executionRepository,
                         app.executionQueue,
                         app.hybridInferenceEngine,
+                        nsdDiscovery = app.nsdDiscovery,
                         preferencesManager = app.preferencesManager,
                         modelRepository = app.modelRepository,
                         inferenceEngine = app.inferenceEngine,
                         memoryManager = app.memoryManager,
-                        mcpRegistry = app.mcpServerRegistry
+                        mcpRegistry = app.mcpServerRegistry,
+                        conversationRepository = app.conversationRepository
                     ) as T
                 }
             }
         }
+
+        onResumeStorageRefresh = { modelsViewModel.refreshStorageIfPermitted() }
 
         setContent {
             val settingsState by settingsViewModel.uiState.collectAsState()
@@ -105,7 +123,20 @@ class MainActivity : ComponentActivity() {
                     modelsViewModel = modelsViewModel,
                     settingsViewModel = settingsViewModel
                 )
-                com.agentx.ui.components.PermissionsDisclosureDialog(appName = "AgentX") {}
+                var disclosureAccepted by remember {
+                    mutableStateOf(com.agentx.ui.components.hasAcceptedPermissionsDisclosure(this@MainActivity))
+                }
+                com.agentx.ui.components.PermissionsDisclosureDialog(appName = "AgentX") {
+                    disclosureAccepted = true
+                }
+                if (disclosureAccepted && !settingsState.userProfile.isOnboardingCompleted) {
+                    com.agentx.ui.components.ProfileOnboardingDialog(
+                        initialProfile = settingsState.userProfile,
+                        isEditing = false,
+                        onDismissOrSkip = {},
+                        onSaveProfile = { profile -> settingsViewModel.saveUserProfile(profile) }
+                    )
+                }
             }
         }
     }

@@ -3,13 +3,21 @@ package com.agentx.medical.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,7 +75,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +103,44 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showBackupExportDialog by remember { mutableStateOf(false) }
+    var showBackupImportDialog by remember { mutableStateOf(false) }
+    var showProfileEditor by remember { mutableStateOf(false) }
+    var backupPassphrase by remember { mutableStateOf("") }
+    var pendingImportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var backupStatusMsg by remember { mutableStateOf<String?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null && backupPassphrase.isNotBlank()) {
+            val pass = backupPassphrase
+            backupPassphrase = ""
+            scope.launch {
+                val res = viewModel.exportEncryptedBackup(pass)
+                res.onSuccess { bytes ->
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    backupStatusMsg = "Encrypted backup exported (${bytes.size / 1024} KB)."
+                }.onFailure { err ->
+                    backupStatusMsg = "Export failed: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.isNotEmpty()) {
+                pendingImportBytes = bytes
+                backupPassphrase = ""
+                showBackupImportDialog = true
+            }
+        }
+    }
     var showHipaaDialog by remember { mutableStateOf(false) }
     var showApiKey by remember { mutableStateOf(false) }
     val providerApiKey = state.cloudConfig.apiKeyFor(state.cloudConfig.provider)
@@ -114,6 +164,51 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // ── User / Clinician Profile Card ──────────────────────────────
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.userProfile.displayName.ifBlank { "Set Up Clinical Profile" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = listOf(
+                                state.userProfile.occupationOrRole.takeIf { it.isNotBlank() },
+                                state.userProfile.specialtyOrDomain.takeIf { it.isNotBlank() },
+                                state.userProfile.bloodType.takeIf { it.isNotBlank() }?.let { "Blood: $it" }
+                            ).filterNotNull().joinToString(" • ").ifBlank {
+                                "Basic, professional & optional medical details (100% on-device)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                    OutlinedButton(onClick = { showProfileEditor = true }) {
+                        Text("Edit Profile")
+                    }
+                }
+            }
+
+            if (showProfileEditor) {
+                com.agentx.medical.ui.components.ProfileOnboardingDialog(
+                    initialProfile = state.userProfile,
+                    isEditing = true,
+                    onDismissOrSkip = { showProfileEditor = false },
+                    onSaveProfile = { updated ->
+                        viewModel.saveUserProfile(updated)
+                        showProfileEditor = false
+                    }
+                )
+            }
+
             // ── Clinical Safety Notice ──────────────────────────────────────────
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -579,6 +674,159 @@ fun SettingsScreen(
                 }
             }
 
+            // LLM Engine Optimization (Flash Attention, Q8_0 KV Cache, Context Window, Min-P)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("Clinical LLM Engine Optimization", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                state.engineBanner.ifBlank { "llama.cpp ARM64 NEON / KleidiAI runtime" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Flash Attention", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Accelerates long clinical context prefill with automatic model fallback",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = state.flashAttentionEnabled,
+                            onCheckedChange = { viewModel.setFlashAttentionEnabled(it) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Q8_0 KV Cache Quantization", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Halves KV memory footprint for extended chart consults (applied on model reload)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = state.kvQuantQ8Enabled,
+                            onCheckedChange = { viewModel.setKvQuantQ8Enabled(it) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("OpenCL GPU Offload", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (state.gpuOffloadSupported) {
+                                    "Offload transformer layers to mobile GPU via OpenCL (auto-fallback to CPU if unsupported)"
+                                } else {
+                                    "Hardware OpenCL GPU backend unavailable on this runtime"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = state.gpuOffloadEnabled,
+                            onCheckedChange = { viewModel.setGpuOffloadEnabled(it) }
+                        )
+                    }
+
+                    if (state.gpuOffloadEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "GPU Offload Layers (${if (state.gpuLayers < 0) "Auto (All)" else state.gpuLayers.toString()})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(-1 to "Auto", 16 to "16L", 24 to "24L", 32 to "32L").forEach { (layers, label) ->
+                                    FilterChip(
+                                        selected = state.gpuLayers == layers,
+                                        onClick = { viewModel.setGpuLayers(layers) },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Context Window (${state.contextLength} tokens)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(2048, 4096, 6144, 8192).forEach { ctxSize ->
+                                FilterChip(
+                                    selected = state.contextLength == ctxSize,
+                                    onClick = { viewModel.setContextLength(ctxSize) },
+                                    label = { Text("${ctxSize / 1024}K") }
+                                )
+                            }
+                        }
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Min-P Sampling Cutoff", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                String.format("%.2f", state.minP),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = state.minP,
+                            onValueChange = { viewModel.setMinP(it) },
+                            valueRange = 0f..0.25f,
+                            steps = 4
+                        )
+                        Text(
+                            "Recommended 0.05 for grounded clinical reasoning.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+            }
+
             // Dark Mode
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -679,6 +927,26 @@ fun SettingsScreen(
 
                         Text("Cloud Provider & Model Tier", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                         Spacer(modifier = Modifier.height(6.dp))
+
+                        Text("One-Tap Provider Presets", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            com.agentx.medical.core.inference.CloudProviderPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = state.cloudConfig.provider == preset.provider &&
+                                        (preset.provider == CloudProvider.GEMINI || state.cloudConfig.customBaseUrl == preset.defaultBaseUrl),
+                                    onClick = { viewModel.applyCloudPreset(preset) },
+                                    label = { Text(preset.displayName) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1029,6 +1297,129 @@ fun SettingsScreen(
                 }
             }
 
+            // ── Model Context Protocol (MCP) & 3-Tier Memory ──────────────────
+            Text("Model Context Protocol (MCP)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            MedicalMcpSubsystemCard(
+                servers = state.mcpServers,
+                syncEvents = state.mcpSyncEvents,
+                isAutoUpdateEnabled = state.isMcpAutoUpdateEnabled,
+                isSyncing = state.isMcpSyncing,
+                isLocalOnlyMode = state.cloudConfig.inferenceMode == InferenceMode.LOCAL_ONLY,
+                hasServeUrl = state.cloudConfig.customBaseUrl.startsWith("http"),
+                onToggleAutoUpdate = { viewModel.toggleMcpAutoUpdate(it) },
+                onSyncNow = { viewModel.syncAllMcpNow() },
+                onConnectServeMcp = { viewModel.connectServeHubMcp() },
+                onAddServer = { name, url, token -> viewModel.registerRemoteMcpServer(name, url, token) },
+                onRemoveServer = { viewModel.unregisterMcpServer(it) }
+            )
+
+            Text("3-Tier Memory & Perspective", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            MedicalThreeTierMemoryCard(
+                instantMemories = state.instantMemories,
+                recentMemories = state.recentMemories,
+                remoteMemories = state.remoteMemories,
+                onClearAll = { viewModel.clearAllMemories() },
+                onDeleteMemory = { viewModel.deleteMemory(it) }
+            )
+
+            // Encrypted Backup (.axbackup)
+            Text("Encrypted Backup (.axbackup)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Export or restore clinical consults and memories with AES-256-GCM encryption.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            backupPassphrase = ""
+                            showBackupExportDialog = true
+                        }) {
+                            Text("Export .axbackup")
+                        }
+                        OutlinedButton(onClick = {
+                            importBackupLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                        }) {
+                            Text("Restore .axbackup")
+                        }
+                    }
+                    backupStatusMsg?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            if (showBackupExportDialog) {
+                AlertDialog(
+                    onDismissRequest = { showBackupExportDialog = false },
+                    title = { Text("Encrypt Clinical Backup") },
+                    text = {
+                        OutlinedTextField(
+                            value = backupPassphrase,
+                            onValueChange = { backupPassphrase = it },
+                            label = { Text("Backup Passphrase") },
+                            singleLine = true
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = backupPassphrase.isNotBlank(),
+                            onClick = {
+                                showBackupExportDialog = false
+                                exportBackupLauncher.launch("agentx_medical_backup_${System.currentTimeMillis()}.axbackup")
+                            }
+                        ) { Text("Choose File") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBackupExportDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            if (showBackupImportDialog && pendingImportBytes != null) {
+                AlertDialog(
+                    onDismissRequest = {
+                        showBackupImportDialog = false
+                        pendingImportBytes = null
+                    },
+                    title = { Text("Decrypt & Restore Backup") },
+                    text = {
+                        OutlinedTextField(
+                            value = backupPassphrase,
+                            onValueChange = { backupPassphrase = it },
+                            label = { Text("Enter Passphrase") },
+                            singleLine = true
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = backupPassphrase.isNotBlank(),
+                            onClick = {
+                                val bytes = pendingImportBytes ?: return@Button
+                                val pass = backupPassphrase
+                                showBackupImportDialog = false
+                                pendingImportBytes = null
+                                backupPassphrase = ""
+                                scope.launch {
+                                    viewModel.importEncryptedBackup(bytes, pass)
+                                        .onSuccess { backupStatusMsg = it }
+                                        .onFailure { backupStatusMsg = "Decrypt failed: ${it.message}" }
+                                }
+                            }
+                        ) { Text("Restore") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showBackupImportDialog = false
+                            pendingImportBytes = null
+                        }) { Text("Cancel") }
+                    }
+                )
+            }
+
             // Execution Monitor
             Card(
                 modifier = Modifier
@@ -1375,6 +1766,342 @@ private fun ExecutionLogItem(exec: ExecutionLog) {
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MedicalMcpSubsystemCard(
+    servers: List<com.agentx.core.agent.tools.mcp.McpServerDescriptor>,
+    syncEvents: List<com.agentx.core.agent.tools.mcp.McpSyncEvent>,
+    isAutoUpdateEnabled: Boolean,
+    isSyncing: Boolean,
+    isLocalOnlyMode: Boolean,
+    hasServeUrl: Boolean,
+    onToggleAutoUpdate: (Boolean) -> Unit,
+    onSyncNow: () -> Unit,
+    onConnectServeMcp: () -> Unit,
+    onAddServer: (name: String, url: String, token: String?) -> Unit,
+    onRemoveServer: (String) -> Unit
+) {
+    var showAddMcpDialog by remember { mutableStateOf(false) }
+    var newMcpName by remember { mutableStateOf("") }
+    var newMcpUrl by remember { mutableStateOf("") }
+    var newMcpToken by remember { mutableStateOf("") }
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Hub, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Clinical MCP Servers", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isLocalOnlyMode) "LOCAL_ONLY: only in-process MCP active; remote parked in Remote Memory"
+                            else "Auto-updating JSON-RPC 2.0 (2025-06-18)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+                IconButton(onClick = { showAddMcpDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Add MCP Server")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-Update & Upgrade Schemas", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Hot-swaps tool upgrades while enforcing LOCAL_ONLY privacy boundaries",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(checked = isAutoUpdateEnabled, onCheckedChange = onToggleAutoUpdate)
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(onClick = onSyncNow, enabled = !isSyncing) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text("Sync & Upgrade", style = MaterialTheme.typography.labelMedium)
+                }
+                if (hasServeUrl && !isLocalOnlyMode) {
+                    OutlinedButton(onClick = onConnectServeMcp, enabled = !isSyncing) {
+                        Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Link Serve MCP", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            servers.forEach { srv ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(srv.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "${srv.endpointUrl} • v${srv.serverVersion} • rev ${srv.revision}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = when {
+                                        srv.isPolicyBlocked -> Color(0xFFFFB300).copy(alpha = 0.2f)
+                                        srv.isConnected -> Color(0xFF00E676).copy(alpha = 0.2f)
+                                        else -> MaterialTheme.colorScheme.errorContainer
+                                    }
+                                ) {
+                                    Text(
+                                        when {
+                                            srv.isPolicyBlocked -> "Remote (LOCAL_ONLY)"
+                                            srv.isConnected -> "Active (${srv.toolCount} tools)"
+                                            else -> "Offline (Remote)"
+                                        },
+                                        fontSize = 10.sp,
+                                        color = when {
+                                            srv.isPolicyBlocked -> Color(0xFFFFB300)
+                                            srv.isConnected -> Color(0xFF00E676)
+                                            else -> MaterialTheme.colorScheme.error
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (!srv.isLocal) {
+                                    IconButton(
+                                        onClick = { onRemoveServer(srv.name) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove MCP", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
+                                    }
+                                }
+                            }
+                        }
+                        if (srv.toolNames.isNotEmpty()) {
+                            Text(
+                                "Tools: ${srv.toolNames.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!srv.upgradeNote.isNullOrBlank()) {
+                            Text(
+                                "↑ ${srv.upgradeNote}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (syncEvents.isNotEmpty()) {
+                HorizontalDivider()
+                syncEvents.take(3).forEach { ev ->
+                    Text(
+                        "• ${ev.serverName}: ${ev.summary}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddMcpDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddMcpDialog = false },
+            title = { Text("Add Clinical MCP Server") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newMcpName,
+                        onValueChange = { newMcpName = it },
+                        label = { Text("Server Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newMcpUrl,
+                        onValueChange = { newMcpUrl = it },
+                        label = { Text("Endpoint URL") },
+                        placeholder = { Text("http://192.168.1.100:8080/mcp") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newMcpToken,
+                        onValueChange = { newMcpToken = it },
+                        label = { Text("Bearer Token (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newMcpName.isNotBlank() && newMcpUrl.isNotBlank()) {
+                            onAddServer(newMcpName.trim(), newMcpUrl.trim(), newMcpToken.trim().takeIf { it.isNotBlank() })
+                            newMcpName = ""
+                            newMcpUrl = ""
+                            newMcpToken = ""
+                            showAddMcpDialog = false
+                        }
+                    }
+                ) { Text("Connect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddMcpDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MedicalThreeTierMemoryCard(
+    instantMemories: List<com.agentx.core.memory.MemoryEntry>,
+    recentMemories: List<com.agentx.core.memory.MemoryEntry>,
+    remoteMemories: List<com.agentx.core.memory.MemoryEntry>,
+    onClearAll: () -> Unit,
+    onDeleteMemory: (String) -> Unit
+) {
+    var selectedTier by remember { mutableStateOf(com.agentx.core.memory.MemoryTier.INSTANT) }
+    val activeList = when (selectedTier) {
+        com.agentx.core.memory.MemoryTier.INSTANT -> instantMemories
+        com.agentx.core.memory.MemoryTier.RECENT -> recentMemories
+        com.agentx.core.memory.MemoryTier.REMOTE -> remoteMemories
+    }
+    val totalCount = instantMemories.size + recentMemories.size + remoteMemories.size
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Instant, Recent & Remote Memory", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "$totalCount clinical/runtime items across 3 perspectives",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+                if (totalCount > 0) {
+                    IconButton(onClick = onClearAll) {
+                        Icon(Icons.Default.Delete, contentDescription = "Clear Memories", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = selectedTier == com.agentx.core.memory.MemoryTier.INSTANT,
+                    onClick = { selectedTier = com.agentx.core.memory.MemoryTier.INSTANT },
+                    label = { Text("Instant (${instantMemories.size})") }
+                )
+                FilterChip(
+                    selected = selectedTier == com.agentx.core.memory.MemoryTier.RECENT,
+                    onClick = { selectedTier = com.agentx.core.memory.MemoryTier.RECENT },
+                    label = { Text("Recent (${recentMemories.size})") }
+                )
+                FilterChip(
+                    selected = selectedTier == com.agentx.core.memory.MemoryTier.REMOTE,
+                    onClick = { selectedTier = com.agentx.core.memory.MemoryTier.REMOTE },
+                    label = { Text("Remote (${remoteMemories.size})") }
+                )
+            }
+
+            Text(
+                selectedTier.roleSummary,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            if (activeList.isEmpty()) {
+                Text(
+                    when (selectedTier) {
+                        com.agentx.core.memory.MemoryTier.INSTANT -> "No consult findings captured in active sessions yet."
+                        com.agentx.core.memory.MemoryTier.RECENT -> "Active local MCP tools, attached clinical docs, and clinician profile appear here."
+                        com.agentx.core.memory.MemoryTier.REMOTE -> "Offline or LOCAL_ONLY-blocked remote capabilities appear here."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            } else {
+                activeList.take(8).forEach { mem ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(mem.content, style = MaterialTheme.typography.bodySmall)
+                                if (!mem.unavailabilityReason.isNullOrBlank()) {
+                                    Text(
+                                        "Not usable: ${mem.unavailabilityReason}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onDeleteMemory(mem.id) },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

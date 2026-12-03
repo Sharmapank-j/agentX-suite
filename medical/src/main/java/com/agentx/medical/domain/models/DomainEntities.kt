@@ -40,6 +40,8 @@ data class Conversation(
     val activeAgentId: String? = null,
     val activeTeamId: String? = null,
     val isPinned: Boolean = false,
+    val folderName: String? = null,
+    val isArchived: Boolean = false,
     val responseStyle: String = "MEDICAL_STUDENT",
     val answerDepth: String = "DETAILED"
 )

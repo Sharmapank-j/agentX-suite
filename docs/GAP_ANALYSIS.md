@@ -1,4 +1,7 @@
-# AgentX Suite: Comprehensive Gap Analysis & Architectural Specification Alignment
+# AgentX Suite: Historical Phase-1 Gap Analysis (Superseded by v1.1.1)
+
+> **⚠️ HISTORICAL SNAPSHOT NOTICE (Reconciled 2026-11-27):**  
+> This document records the **pre-Phase 2 gap analysis** before native CMake/`llama.cpp`, `InferenceScheduler`, `RagEngine`, `HttpMcpClient`, and `ToolFramework` were implemented in `:core`. All Phase 1–7 items tracked below have since shipped in `v1.1.1` (except Hilt DI migration, which intentionally remains manual container DI, and port `8443` TLS listener). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) and [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for current verified status.
 
 > **Document Version:** 1.0.0  
 > **Audited Repository:** `https://github.com/Sharmapank-j/agentX-suite`  

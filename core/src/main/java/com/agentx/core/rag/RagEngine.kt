@@ -102,6 +102,9 @@ class InMemoryVectorStore(
             }
     }
 
+    override suspend fun searchLexical(query: String, topK: Int): List<DocumentCitation> =
+        searchLexical(query = query, topK = topK, minScore = 0.1f)
+
     /**
      * Lexical keyword search fallback when vector embeddings are not yet generated.
      */
@@ -179,35 +182,63 @@ class InMemoryVectorStore(
  * End-to-end RAG orchestrator for document parsing, chunking, and contextual retrieval.
  */
 class RagEngine(
-    private val vectorStore: InMemoryVectorStore = InMemoryVectorStore(),
+    private val vectorStore: VectorStore = InMemoryVectorStore(),
     private val chunker: DocumentChunker = SlidingWindowChunker()
 ) {
     private val parsers = mutableMapOf<SupportedDocumentType, DocumentParser>()
+    private val docNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     init {
-        // Register default parsers
+        // Register default parsers including pure-Kotlin FlateDecode PDF & OOXML DOCX/XLSX extraction
         registerParser(PlainTextDocumentParser(SupportedDocumentType.TXT))
         registerParser(PlainTextDocumentParser(SupportedDocumentType.MARKDOWN))
         registerParser(PlainTextDocumentParser(SupportedDocumentType.CSV))
         registerParser(PlainTextDocumentParser(SupportedDocumentType.HTML))
+        registerParser(PdfDocumentParser())
+        registerParser(DocxDocumentParser())
+        registerParser(XlsxDocumentParser())
+        if (vectorStore is DiskBackedVectorStore) {
+            docNames.putAll(vectorStore.getDocumentNames())
+        }
     }
 
     fun registerParser(parser: DocumentParser) {
         parsers[parser.supportedType] = parser
     }
 
+    val indexedDocuments: List<Pair<String, String>>
+        get() = docNames.entries.map { it.key to it.value }
+
+    suspend fun removeDocument(documentId: String) {
+        docNames.remove(documentId)
+        vectorStore.deleteDocument(documentId)
+    }
+
     suspend fun ingestDocument(
-        inputStream: InputStream,
+        inputStream: java.io.InputStream,
         metadata: DocumentMetadata,
         chunkSize: Int = 256,
-        overlap: Int = 32
+        overlap: Int = 32,
+        embedder: (suspend (String) -> FloatArray?)? = null
     ): List<DocumentChunk> {
         val parser = parsers[metadata.type]
             ?: PlainTextDocumentParser(metadata.type) // fallback to text parser
 
         val fullText = parser.parse(inputStream, metadata)
-        val chunks = chunker.chunk(fullText, metadata.id, chunkSize, overlap)
-        vectorStore.insertChunks(chunks)
+        val rawChunks = chunker.chunk(fullText, metadata.id, chunkSize, overlap)
+        val chunks = if (embedder != null) {
+            rawChunks.map { c ->
+                val vec = try { embedder(c.text) } catch (_: Throwable) { null }
+                if (vec != null && vec.isNotEmpty()) c.copy(embedding = vec.toList()) else c
+            }
+        } else {
+            rawChunks
+        }
+        if (chunks.isNotEmpty()) {
+            docNames[metadata.id] = metadata.fileName
+            (vectorStore as? DiskBackedVectorStore)?.registerDocumentName(metadata.id, metadata.fileName)
+            vectorStore.insertChunks(chunks)
+        }
         return chunks
     }
 
@@ -215,23 +246,45 @@ class RagEngine(
         text: String,
         documentId: String,
         chunkSize: Int = 256,
-        overlap: Int = 32
+        overlap: Int = 32,
+        fileName: String? = null,
+        embedder: (suspend (String) -> FloatArray?)? = null
     ): List<DocumentChunk> {
-        val chunks = chunker.chunk(text, documentId, chunkSize, overlap)
-        vectorStore.insertChunks(chunks)
+        val rawChunks = chunker.chunk(text, documentId, chunkSize, overlap)
+        val chunks = if (embedder != null) {
+            rawChunks.map { c ->
+                val vec = try { embedder(c.text) } catch (_: Throwable) { null }
+                if (vec != null && vec.isNotEmpty()) c.copy(embedding = vec.toList()) else c
+            }
+        } else {
+            rawChunks
+        }
+        if (chunks.isNotEmpty()) {
+            val resolvedName = fileName ?: documentId
+            docNames[documentId] = resolvedName
+            (vectorStore as? DiskBackedVectorStore)?.registerDocumentName(documentId, resolvedName)
+            vectorStore.insertChunks(chunks)
+        }
         return chunks
     }
 
     suspend fun retrieveRelevant(
         query: String,
         queryEmbedding: FloatArray? = null,
-        topK: Int = 3
+        topK: Int = 3,
+        embedder: (suspend (String) -> FloatArray?)? = null
     ): List<DocumentCitation> {
-        return if (queryEmbedding != null) {
-            val semanticResults = vectorStore.searchSimilar(queryEmbedding, topK, 0.45f)
+        val resolvedEmbedding = queryEmbedding ?: if (embedder != null) {
+            try { embedder(query) } catch (_: Throwable) { null }
+        } else null
+        val raw = if (resolvedEmbedding != null && resolvedEmbedding.isNotEmpty()) {
+            val semanticResults = vectorStore.searchSimilar(resolvedEmbedding, topK, 0.35f)
             if (semanticResults.isNotEmpty()) semanticResults else vectorStore.searchLexical(query, topK)
         } else {
             vectorStore.searchLexical(query, topK)
+        }
+        return raw.map { citation ->
+            citation.copy(fileName = docNames[citation.documentId] ?: citation.fileName)
         }
     }
 

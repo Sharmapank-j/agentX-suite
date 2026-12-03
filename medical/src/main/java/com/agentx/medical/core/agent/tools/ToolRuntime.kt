@@ -98,6 +98,7 @@ object CockcroftGaultCalculator {
 | Biological Sex | ${if (isFemale) "Female" else "Male"} |
 
 > ${if (finalCrCl < 50.0) "⚠️ Significant renal impairment. Review antibiotic (Vancomycin, Aminoglycosides), DOAC (Apixaban, Rivaroxaban), and Enoxaparin dosing guidelines." else "Standard renally cleared medication dosing applies."}
+> 📚 **Evidence Reference:** Cockcroft DW, Gault MH. *Nephron.* 1976;16(1):31–41.
         """.trimIndent()
     }
 }
@@ -143,6 +144,7 @@ object EgfrCalculator {
 | Creatinine | $creatinineMgDl mg/dL |
 
 > ${if (egfr < 60) "⚠️ Renal dose adjustment required. Review nephrotoxic agents (NSAIDs, aminoglycosides, contrast media)." else "Normal renal function. Standard dosing applies."}
+> 📚 **Evidence Reference:** Inker LA, et al. *N Engl J Med.* 2021;385(19):1737–1749 (CKD-EPI 2021 race-free equation; KDIGO 2024 CKD Guideline).
         """.trimIndent()
     }
 
@@ -228,6 +230,7 @@ ${if (albumin != null) "| Albumin-Corrected AG | ${String.format("%.1f", correct
 $differential
 ${if (deltaSection.isNotBlank()) "\n$deltaSection\n" else ""}
 > ⚕️ Correlate with Arterial Blood Gas (pH, PaCO2) and clinical history to confirm compensation.
+> 📚 **Evidence Reference:** Figge J, et al. *Crit Care Med.* 1998;26(11):1807–1810 (Albumin correction); Rastegar A. *Clin J Am Soc Nephrol.* 2007 (Delta-Delta ratio).
         """.trimIndent()
     }
 }
@@ -260,6 +263,7 @@ object CorrectedCalciumCalculator {
 | Clinical Interpretation | $status |
 
 > ⚕️ If clinically significant abnormality is suspected, verify directly with Ionized Calcium (free Ca²⁺).
+> 📚 **Evidence Reference:** Payne RB, et al. *Br Med J.* 1973;4(5893):643–646.
         """.trimIndent()
     }
 }
@@ -333,6 +337,7 @@ object Cha2ds2VascCalculator {
 $recommendation
 
 > ⚠️ This is a decision support tool only. Full clinical evaluation, comorbidities, and bleeding risk assessment are required before prescribing anticoagulation.
+> 📚 **Evidence Reference:** Lip GYH, et al. *Chest.* 2010;137(2):263–272; ESC / AHA-ACC Atrial Fibrillation Guidelines.
         """.trimIndent()
     }
 }
@@ -396,6 +401,7 @@ object HasBledCalculator {
 $clinicalAction
 
 > ⚕️ A high HAS-BLED score should not be used alone to withhold oral anticoagulation; rather, it identifies patients requiring more frequent clinical review and correction of modifiable risk factors.
+> 📚 **Evidence Reference:** Pisters R, et al. *Chest.* 2010;138(5):1093–1100.
         """.trimIndent()
     }
 }
@@ -432,6 +438,7 @@ object CorrectedSodiumCalculator {
 | Clinical Interpretation | **$interpretation** |
 
 > ⚕️ In Diabetic Ketoacidosis (DKA) and Hyperosmolar Hyperglycemic State (HHS), use the corrected sodium to guide intravenous fluid selection (0.45% NaCl vs. 0.9% NaCl).
+> 📚 **Evidence Reference:** Katz MA. *N Engl J Med.* 1973;289(16):843–844 (1.6 factor); Hillier TA, et al. *Am J Med.* 1999;106(4):399–403 (2.4 factor).
         """.trimIndent()
     }
 }
@@ -469,6 +476,7 @@ object SerumOsmolalityCalculator {
 ${if (measuredOsm != null) "| Measured Osmolality | $measuredOsm mOsm/kg |\n| **Osmolar Gap** | **${String.format("%.1f", gap ?: 0.0)} mOsm/kg** |\n| Gap Reference Range | <10 mOsm/kg |\n" else ""}
 ${if (gapAlert.isNotBlank()) "### Toxicological Notice\n$gapAlert\n" else ""}
 > ⚕️ Calculate in patients with altered mental status, unexplained metabolic acidosis, or suspected toxic alcohol exposure.
+> 📚 **Evidence Reference:** Worthley LI, et al. *Anaesth Intensive Care.* 1987;15(2):199–202 (Serum Osmolality & Osmolar Gap).
         """.trimIndent()
     }
 }
@@ -508,6 +516,7 @@ object QtcCalculator {
 | Assessment | $riskNotice |
 
 > ⚕️ Bazett overcorrects at rapid heart rates (>100 bpm) and undercorrects at low heart rates (<60 bpm); Fridericia is clinically preferred for extremes of heart rate.
+> 📚 **Evidence Reference:** Bazett HC. *Heart.* 1920;7:353–370; Fridericia LS. *Acta Med Scand.* 1920;53:469–486; AHA/ACCF/HRS Recommendations.
         """.trimIndent()
     }
 }
@@ -556,6 +565,7 @@ object WellsDvtCalculator {
 | Recommended Action | **$action** |
 
 > ⚕️ Two-tier model (Score ≥2 = Likely, Score <2 = Unlikely) recommended by NICE and ACP guidelines.
+> 📚 **Evidence Reference:** Wells PS, et al. *Lancet.* 1997;350(9094):1795–1798; Wells PS, et al. *N Engl J Med.* 2003;349(13):1227–1235.
         """.trimIndent()
     }
 }
@@ -598,6 +608,7 @@ object WellsPeCalculator {
 | Diagnostic Pathway | **$recommendation** |
 
 > ⚕️ Score >4.0 = PE Likely; Score ≤4.0 = PE Unlikely.
+> 📚 **Evidence Reference:** Wells PS, et al. *Thromb Haemost.* 2000;83(3):416–420; ESC / CHEST Pulmonary Embolism Guidelines.
         """.trimIndent()
     }
 }
@@ -646,6 +657,7 @@ object Curb65Calculator {
 • **Recommended Disposition:** **$disposition**
 
 > ⚕️ BTS guidelines recommendation. Combine with clinical judgment, pulse oximetry, and social factors before deciding admission.
+> 📚 **Evidence Reference:** Lim WS, et al. *Thorax.* 2003;58(5):377–382 (BTS Community-Acquired Pneumonia Guidelines).
         """.trimIndent()
     }
 }
@@ -689,6 +701,7 @@ object ApgarCalculator {
 • **Clinical Status:** **$status**
 
 > ⚕️ Evaluated at 1 and 5 minutes post-delivery; repeat every 5 minutes up to 20 minutes if score remains <7.
+> 📚 **Evidence Reference:** Apgar V. *Curr Res Anesth Analg.* 1953;32(4):260–267; AAP/ACOG Neonatal Resuscitation Program (NRP).
         """.trimIndent()
     }
 }
@@ -727,6 +740,7 @@ object BmiBsaCalculator {
 | Weight | $weightKg kg | — |
 
 > ⚕️ BSA is critical for chemotherapy dosing, cardiovascular hemodynamic indexing (Cardiac Index), and burn fluid resuscitation.
+> 📚 **Evidence Reference:** Mosteller RD. *N Engl J Med.* 1987;317(17):1098 (BSA); WHO Obesity Classification (BMI).
         """.trimIndent()
     }
 }
@@ -1142,38 +1156,31 @@ The AgentX patient record tool operates on locally stored records only. No patie
                     val rt = Runtime.getRuntime()
                     val totalMem = rt.totalMemory()
                     val freeMem = rt.freeMemory()
-                    val maxMem = rt.maxMemory()
-                    val usedMem = totalMem - freeMem
-                    val totalMb = totalMem.toDouble() / (1024.0 * 1024.0)
-                    val freeMb = freeMem.toDouble() / (1024.0 * 1024.0)
+                    val maxMem = rt.maxMemory().coerceAtLeast(totalMem)
+                    val usedMem = (totalMem - freeMem).coerceAtLeast(0L)
+                    val headroomMem = (maxMem - usedMem).coerceAtLeast(0L)
+                    val usedMb = usedMem.toDouble() / (1024.0 * 1024.0)
+                    val headroomMb = headroomMem.toDouble() / (1024.0 * 1024.0)
                     val maxMb = maxMem.toDouble() / (1024.0 * 1024.0)
                     val out = """
 ## Memory (RAM) Status
-• JVM Heap Allocated: **${String.format(Locale.US, "%.1f", totalMb)} MB**
-• JVM Heap Free: **${String.format(Locale.US, "%.1f", freeMb)} MB**
+• JVM Heap Used: **${String.format(Locale.US, "%.1f", usedMb)} MB**
+• JVM Heap Available: **${String.format(Locale.US, "%.1f", headroomMb)} MB**
 • JVM Max Heap: **${String.format(Locale.US, "%.1f", maxMb)} MB**
-• Memory Pressure: **${if (freeMem < totalMem * 0.15) "HIGH (Low Memory Alert)" else "NORMAL"}**
+• Memory Pressure: **${if (headroomMem < maxMem * 0.15) "HIGH (Low Memory Alert)" else "NORMAL"}**
                     """.trimIndent()
                     ToolCallResult(toolId, out, true)
                 }
 
                 "tool_math_calc" -> {
                     val expr = args["expression"]?.jsonPrimitive?.content ?: "0"
-                    val sanitized = expr.replace(" ", "")
-                    val res = when {
-                        sanitized.contains("+") -> sanitized.split("+").sumOf { it.toDoubleOrNull() ?: 0.0 }
-                        sanitized.contains("*") -> sanitized.split("*").fold(1.0) { acc, s -> acc * (s.toDoubleOrNull() ?: 1.0) }
-                        sanitized.contains("-") -> {
-                            val parts = sanitized.split("-")
-                            parts.drop(1).fold(parts[0].toDoubleOrNull() ?: 0.0) { acc, s -> acc - (s.toDoubleOrNull() ?: 0.0) }
-                        }
-                        sanitized.contains("/") -> {
-                            val parts = sanitized.split("/")
-                            parts.drop(1).fold(parts[0].toDoubleOrNull() ?: 0.0) { acc, s -> (acc / (s.toDoubleOrNull() ?: 1.0)) }
-                        }
-                        else -> expr.toDoubleOrNull() ?: 0.0
+                    try {
+                        val res = com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression(expr)
+                        val formatted = if (res == res.toLong().toDouble()) res.toLong().toString() else res.toString()
+                        ToolCallResult(toolId, "## Math Result\n• Expression: `$expr`\n• Result: **$formatted**", true)
+                    } catch (e: Exception) {
+                        ToolCallResult(toolId, "Math evaluation failed: ${e.message}", false, e.message)
                     }
-                    ToolCallResult(toolId, "## Math Result\n• Expression: `$expr`\n• Result: **$res**", true)
                 }
 
                 else -> ToolCallResult(toolId, "Tool '$toolId' is not registered in ClinicalToolExecutor.", false, "Unknown tool")

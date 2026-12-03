@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -57,20 +58,30 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.luminance
+import com.agentx.core.inference.util.ReasoningContentParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.agentx.core.inference.CloudModelConfig
@@ -86,6 +97,10 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,6 +121,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -157,18 +173,63 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WhatsApp-inspired color palette (private to this file)
+// Theme-adaptive chat color palette (Cyber-Obsidian Dark + Clean Daylight Light)
 // ─────────────────────────────────────────────────────────────────────────────
-private val WA_BG = Color(0xFF0B141A)
-private val WA_SURFACE = Color(0xFF1F2C34)
-private val WA_USER_BUBBLE = Color(0xFF005C4B)
-private val WA_BOT_BUBBLE = Color(0xFF1F2C34)
-private val WA_INPUT_BG = Color(0xFF1F2C34)
-private val WA_BORDER = Color(0xFF2A3942)
-private val WA_ACCENT = Color(0xFF00A884)
-private val WA_TEXT_PRIMARY = Color(0xFFE9EDF0)
-private val WA_TEXT_SECONDARY = Color(0xFF8696A0)
-private val WA_TIMESTAMP = Color(0xFF8696A0)
+private data class ChatThemePalette(
+    val bg: Color,
+    val surface: Color,
+    val userBubble: Color,
+    val botBubble: Color,
+    val inputBg: Color,
+    val border: Color,
+    val accent: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val timestamp: Color,
+    val thinkSurface: Color
+)
+
+private val DarkChatPalette = ChatThemePalette(
+    bg = Color(0xFF0B141A),
+    surface = Color(0xFF1F2C34),
+    userBubble = Color(0xFF005C4B),
+    botBubble = Color(0xFF1F2C34),
+    inputBg = Color(0xFF1F2C34),
+    border = Color(0xFF2A3942),
+    accent = Color(0xFF00A884),
+    textPrimary = Color(0xFFE9EDF0),
+    textSecondary = Color(0xFF8696A0),
+    timestamp = Color(0xFF8696A0),
+    thinkSurface = Color(0xFF132029)
+)
+
+private val LightChatPalette = ChatThemePalette(
+    bg = Color(0xFFF3F6FA),
+    surface = Color(0xFFFFFFFF),
+    userBubble = Color(0xFFD8F3E8),
+    botBubble = Color(0xFFFFFFFF),
+    inputBg = Color(0xFFFFFFFF),
+    border = Color(0xFFD9E2EC),
+    accent = Color(0xFF00876C),
+    textPrimary = Color(0xFF102A43),
+    textSecondary = Color(0xFF486581),
+    timestamp = Color(0xFF627D98),
+    thinkSurface = Color(0xFFF0F7F5)
+)
+
+private val LocalChatPalette = compositionLocalOf { DarkChatPalette }
+
+private val WA_BG: Color @Composable get() = LocalChatPalette.current.bg
+private val WA_SURFACE: Color @Composable get() = LocalChatPalette.current.surface
+private val WA_USER_BUBBLE: Color @Composable get() = LocalChatPalette.current.userBubble
+private val WA_BOT_BUBBLE: Color @Composable get() = LocalChatPalette.current.botBubble
+private val WA_INPUT_BG: Color @Composable get() = LocalChatPalette.current.inputBg
+private val WA_BORDER: Color @Composable get() = LocalChatPalette.current.border
+private val WA_ACCENT: Color @Composable get() = LocalChatPalette.current.accent
+private val WA_TEXT_PRIMARY: Color @Composable get() = LocalChatPalette.current.textPrimary
+private val WA_TEXT_SECONDARY: Color @Composable get() = LocalChatPalette.current.textSecondary
+private val WA_TIMESTAMP: Color @Composable get() = LocalChatPalette.current.timestamp
+private val WA_THINK_SURFACE: Color @Composable get() = LocalChatPalette.current.thinkSurface
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -185,15 +246,16 @@ fun ChatScreen(
 
     val isAtBottom by remember {
         derivedStateOf {
-            val layoutInfo = listState.layoutInfo
-            val visibleItems = layoutInfo.visibleItemsInfo
-            if (visibleItems.isEmpty()) {
-                true
-            } else {
-                val lastVisibleIndex = visibleItems.last().index
-                val totalItems = layoutInfo.totalItemsCount
-                lastVisibleIndex >= totalItems - 2
-            }
+            !listState.canScrollForward
+        }
+    }
+    var autoFollowStream by remember { mutableStateOf(true) }
+
+    LaunchedEffect(listState.isScrollInProgress, isAtBottom) {
+        if (listState.isScrollInProgress && !isAtBottom) {
+            autoFollowStream = false
+        } else if (isAtBottom) {
+            autoFollowStream = true
         }
     }
 
@@ -201,8 +263,10 @@ fun ChatScreen(
 
     // Clean scroll reset when switching conversation or starting a new one
     LaunchedEffect(state.currentConversation?.id) {
+        autoFollowStream = true
         if (state.messages.isNotEmpty()) {
-            listState.scrollToItem(state.messages.size - 1)
+            val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(state.messages.size - 1)
+            listState.scrollToItem(lastIndex, Int.MAX_VALUE)
         } else {
             listState.scrollToItem(0)
         }
@@ -211,28 +275,32 @@ fun ChatScreen(
     // Auto-scroll on new message added
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size - 1)
+            autoFollowStream = true
+            val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(state.messages.size - 1)
+            listState.animateScrollToItem(lastIndex, Int.MAX_VALUE)
         }
     }
 
     // Auto-scroll after keyboard animation settles (300ms delay) when IME becomes visible
     LaunchedEffect(isImeVisible) {
-        if (isImeVisible && state.messages.isNotEmpty()) {
+        if (isImeVisible && state.messages.isNotEmpty() && autoFollowStream) {
             delay(300)
-            listState.scrollToItem(state.messages.size - 1)
+            val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(state.messages.size - 1)
+            listState.scrollToItem(lastIndex, Int.MAX_VALUE)
         }
     }
 
     // Auto-scroll and tactile pulse on streaming content updates
-    LaunchedEffect(state.messages.lastOrNull()?.content) {
+    LaunchedEffect(state.messages.lastOrNull()?.content, state.isStreaming) {
         if (state.isStreaming) {
             com.agentx.core.device.HapticFeedbackHelper.performHaptic(
                 context,
                 com.agentx.core.device.HapticFeedbackType.STREAMING_TOKEN
             )
         }
-        if (isAtBottom && state.messages.isNotEmpty()) {
-            listState.scrollToItem(state.messages.size - 1)
+        if (autoFollowStream && state.messages.isNotEmpty()) {
+            val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(state.messages.size - 1)
+            listState.scrollToItem(lastIndex, Int.MAX_VALUE)
         }
     }
 
@@ -241,7 +309,11 @@ fun ChatScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var conversationToDeleteId by remember { mutableStateOf<String?>(null) }
     var showModelSwitcherSheet by remember { mutableStateOf(false) }
+    var showAgentSwitcherSheet by remember { mutableStateOf(false) }
+    var showQuickToolsSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    var folderDialogConvId by remember { mutableStateOf<String?>(null) }
+    var folderDialogInput by remember { mutableStateOf("") }
     var showGeminiKeyDialog by remember { mutableStateOf(false) }
     var geminiKeyInput by remember(state.cloudConfig.geminiApiKey) { mutableStateOf(state.cloudConfig.geminiApiKey) }
 
@@ -284,8 +356,71 @@ fun ChatScreen(
         }
     }
 
-    // ── WhatsApp-style Drawer ─────────────────────────────────────────────────
-    ModalNavigationDrawer(
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            viewModel.attachDocument(context, it)
+            com.agentx.core.device.HapticFeedbackHelper.performHaptic(
+                context,
+                com.agentx.core.device.HapticFeedbackType.SUCCESS
+            )
+        }
+    }
+
+    val voiceController = remember(context) {
+        com.agentx.core.voice.VoiceController(
+            context = context,
+            onDictationPartial = { partial -> viewModel.onInputTextChanged(partial) },
+            onDictationFinal = { spoken -> viewModel.onInputTextChanged(spoken) }
+        )
+    }
+    DisposableEffect(voiceController) {
+        onDispose { voiceController.release() }
+    }
+    val isListeningVoice by voiceController.isListening.collectAsState()
+    val speakingMessageId by voiceController.speakingMessageId.collectAsState()
+    val voiceLoopState by voiceController.voiceLoopState.collectAsState()
+    var spokenCharsInVoiceLoop by remember { mutableStateOf(0) }
+    var lastSpokenMsgId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.messages.lastOrNull()?.id, state.messages.lastOrNull()?.content, state.isStreaming, voiceLoopState) {
+        if (voiceLoopState == com.agentx.core.voice.VoiceLoopState.IDLE) {
+            spokenCharsInVoiceLoop = 0
+            lastSpokenMsgId = null
+            return@LaunchedEffect
+        }
+        val lastMsg = state.messages.lastOrNull() ?: return@LaunchedEffect
+        if (lastMsg.role == MessageRole.ASSISTANT) {
+            if (lastSpokenMsgId != lastMsg.id) {
+                lastSpokenMsgId = lastMsg.id
+                spokenCharsInVoiceLoop = 0
+            }
+            val (sentences, nextCursor) = com.agentx.core.voice.VoiceController.extractCompletedSentences(
+                lastMsg.content,
+                spokenCharsInVoiceLoop
+            )
+            sentences.forEach { voiceController.speakStreamingChunk(it) }
+            spokenCharsInVoiceLoop = nextCursor
+            if (!state.isStreaming && lastMsg.content.length > spokenCharsInVoiceLoop) {
+                val tail = lastMsg.content.substring(spokenCharsInVoiceLoop).trim()
+                if (tail.isNotEmpty()) voiceController.speakStreamingChunk(tail)
+                spokenCharsInVoiceLoop = lastMsg.content.length
+            }
+        }
+    }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) voiceController.startListening()
+    }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    CompositionLocalProvider(
+        LocalChatPalette provides if (isDark) DarkChatPalette else LightChatPalette
+    ) {
+        // ── WhatsApp-style Drawer ─────────────────────────────────────────────
+        ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
@@ -365,49 +500,160 @@ fun ChatScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Search + Temporary Chat Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = state.drawerSearchQuery,
+                        onValueChange = viewModel::setDrawerSearchQuery,
+                        placeholder = { Text("Search chats & messages", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = WA_ACCENT,
+                            unfocusedBorderColor = WA_BORDER,
+                            focusedTextColor = WA_TEXT_PRIMARY,
+                            unfocusedTextColor = WA_TEXT_PRIMARY
+                        )
+                    )
+                    FilterChip(
+                        selected = state.isTemporaryChat,
+                        onClick = { viewModel.toggleTemporaryChat() },
+                        label = { Text(if (state.isTemporaryChat) "Incognito" else "Temp", fontSize = 11.sp) }
+                    )
+                }
+
+                // Folder / Archive Filter Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = !state.showArchivedChats && state.selectedFolderFilter == null,
+                        onClick = {
+                            if (state.showArchivedChats) viewModel.toggleShowArchivedChats()
+                            viewModel.setFolderFilter(null)
+                        },
+                        label = { Text("Active", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = state.showArchivedChats,
+                        onClick = { viewModel.toggleShowArchivedChats() },
+                        label = { Text("Archived", fontSize = 11.sp) }
+                    )
+                    state.availableFolders.forEach { folder ->
+                        FilterChip(
+                            selected = state.selectedFolderFilter == folder,
+                            onClick = {
+                                viewModel.setFolderFilter(if (state.selectedFolderFilter == folder) null else folder)
+                            },
+                            label = { Text(folder, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
                 HorizontalDivider(color = WA_BORDER, modifier = Modifier.padding(horizontal = 16.dp))
 
                 Text(
-                    text = "Recent Sessions",
+                    text = if (state.showArchivedChats) "Archived Sessions" else "Recent Sessions",
                     style = MaterialTheme.typography.labelSmall,
                     color = WA_TEXT_SECONDARY,
-                    modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp)
+                    modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp)
                 )
 
                 // Conversation List
                 LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(state.conversations) { conv ->
+                    items(state.conversations, key = { it.id }) { conv ->
                         val isSelected = conv.id == state.currentConversation?.id
+                        var showConvMenu by remember { mutableStateOf(false) }
                         NavigationDrawerItem(
                             label = {
-                                Text(
-                                    conv.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (isSelected) WA_ACCENT else WA_TEXT_PRIMARY,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                )
+                                Column {
+                                    Text(
+                                        text = buildString {
+                                            if (conv.isPinned) append("📌 ")
+                                            append(conv.title)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isSelected) WA_ACCENT else WA_TEXT_PRIMARY,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (!conv.folderName.isNullOrBlank()) {
+                                        Text(
+                                            text = conv.folderName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WA_TEXT_SECONDARY,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
                             },
                             selected = isSelected,
                             onClick = {
+                                if (state.isTemporaryChat) viewModel.toggleTemporaryChat()
                                 viewModel.selectConversation(conv.id)
                                 scope.launch { drawerState.close() }
                             },
                             badge = {
-                                IconButton(
-                                    onClick = {
-                                        conversationToDeleteId = conv.id
-                                        showDeleteConfirmDialog = true
-                                    },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Delete",
-                                        tint = if (isSelected) WA_ACCENT.copy(alpha = 0.7f) else WA_TEXT_SECONDARY,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Box {
+                                    IconButton(
+                                        onClick = { showConvMenu = true },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.MoreVert,
+                                            contentDescription = "Session Actions",
+                                            tint = if (isSelected) WA_ACCENT.copy(alpha = 0.8f) else WA_TEXT_SECONDARY,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showConvMenu,
+                                        onDismissRequest = { showConvMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (conv.isPinned) "Unpin" else "Pin to Top") },
+                                            onClick = {
+                                                showConvMenu = false
+                                                viewModel.togglePinConversation(conv.id, !conv.isPinned)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Set Folder") },
+                                            onClick = {
+                                                showConvMenu = false
+                                                folderDialogConvId = conv.id
+                                                folderDialogInput = conv.folderName.orEmpty()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (conv.isArchived) "Unarchive" else "Archive") },
+                                            onClick = {
+                                                showConvMenu = false
+                                                viewModel.toggleArchiveConversation(conv.id, !conv.isArchived)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete", color = AlertRose) },
+                                            onClick = {
+                                                showConvMenu = false
+                                                conversationToDeleteId = conv.id
+                                                showDeleteConfirmDialog = true
+                                            }
+                                        )
+                                    }
                                 }
                             },
                             colors = NavigationDrawerItemDefaults.colors(
@@ -457,7 +703,8 @@ fun ChatScreen(
         Scaffold(
             topBar = {
                 WhatsAppTopBar(
-                    conversationTitle = state.currentConversation?.title ?: "New Chat",
+                    conversationTitle = if (state.isTemporaryChat) "Incognito Chat" else (state.currentConversation?.title ?: "New Chat"),
+                    activeAgentName = state.selectedAgent?.name ?: "Assistant",
                     activeModel = state.activeModel,
                     modelStatus = state.modelStatus,
                     gatewayHealth = state.gatewayHealth,
@@ -467,6 +714,7 @@ fun ChatScreen(
                         renameText = state.currentConversation?.title ?: ""
                         showRenameDialog = true
                     },
+                    onAgentBadgeClick = { showAgentSwitcherSheet = true },
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onModelBadgeClick = { showModelSwitcherSheet = true },
                     onNewChatClick = { viewModel.startNewConversation() },
@@ -476,6 +724,17 @@ fun ChatScreen(
                         showRenameDialog = true
                     },
                     onSwitchModelClick = { showModelSwitcherSheet = true },
+                    onQuickToolsClick = { showQuickToolsSheet = true },
+                    onExportTranscriptClick = {
+                        val markdown = viewModel.exportConversationMarkdown()
+                        if (markdown.isNotBlank()) {
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                putExtra(android.content.Intent.EXTRA_TEXT, markdown)
+                                type = "text/plain"
+                            }
+                            context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Conversation"))
+                        }
+                    },
                     onClearMessagesClick = { viewModel.clearCurrentConversation() }
                 )
             },
@@ -512,6 +771,39 @@ fun ChatScreen(
                             },
                             attachedImagePath = state.attachedImagePath,
                             onRemoveAttachment = viewModel::removeAttachment,
+                            attachedDocuments = state.attachedDocuments,
+                            onRemoveDocument = viewModel::removeAttachedDocument,
+                            onPickDocument = {
+                                documentPickerLauncher.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "text/plain",
+                                        "text/markdown",
+                                        "text/csv",
+                                        "text/html",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            webSearchEnabled = state.webSearchEnabled,
+                            onToggleWebSearch = viewModel::toggleWebSearch,
+                            autoToolsEnabled = state.autoToolsEnabled,
+                            onToggleAutoTools = viewModel::toggleAutoTools,
+                            onStartVoiceMode = {
+                                val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context,
+                                    android.Manifest.permission.RECORD_AUDIO
+                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    voiceController.startVoiceConversationLoop { spoken ->
+                                        viewModel.sendPrompt(spoken)
+                                    }
+                                } else {
+                                    audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
                             onPickGallery = {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -520,7 +812,21 @@ fun ChatScreen(
                             onCaptureCamera = {
                                 cameraLauncher.launch(null)
                             },
-                            onShowModelSwitcher = { showModelSwitcherSheet = true }
+                            onShowModelSwitcher = { showModelSwitcherSheet = true },
+                            onShowQuickTools = { showQuickToolsSheet = true },
+                            isListeningVoice = isListeningVoice,
+                            onToggleVoiceInput = {
+                                if (isListeningVoice) {
+                                    voiceController.stopListening()
+                                } else {
+                                    val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.RECORD_AUDIO
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    if (granted) voiceController.startListening()
+                                    else audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
                         )
                     }
                 }
@@ -575,7 +881,7 @@ fun ChatScreen(
                                 cameraLauncher.launch(null)
                             },
                             onQuickPrompt = { prompt ->
-                                viewModel.onInputTextChanged(prompt)
+                                viewModel.sendPrompt(prompt)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -631,8 +937,11 @@ fun ChatScreen(
                                 ChatMessageItem(
                                     message = message,
                                     onRegenerate = { viewModel.regenerateResponse(message.id) },
+                                    onEdit = { viewModel.editMessageInComposer(message.content) },
                                     onDelete = { viewModel.deleteMessage(message.id) },
-                                    isStreamingActive = state.isStreaming
+                                    isStreamingActive = state.isStreaming,
+                                    isSpeaking = speakingMessageId == message.id,
+                                    onToggleSpeak = { voiceController.toggleSpeak(message.id, message.content) }
                                 )
                             }
                             if (state.isStreaming) {
@@ -656,8 +965,10 @@ fun ChatScreen(
                 ) {
                     Surface(
                         onClick = {
+                            autoFollowStream = true
                             scope.launch {
-                                listState.animateScrollToItem(state.messages.size - 1)
+                                val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(state.messages.size - 1)
+                                listState.animateScrollToItem(lastIndex, Int.MAX_VALUE)
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
@@ -767,6 +1078,136 @@ fun ChatScreen(
             onUpdateCloudConfig = { config -> viewModel.updateCloudConfig(config) }
         )
     }
+
+    // Agent / Persona Switcher Sheet
+    if (showAgentSwitcherSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAgentSwitcherSheet = false },
+            containerColor = WA_SURFACE
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "Switch Persona / Specialist",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WA_TEXT_PRIMARY
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                state.availableAgents.forEach { agent ->
+                    val selected = agent.id == state.selectedAgent?.id
+                    Surface(
+                        onClick = {
+                            viewModel.onAgentSelected(agent)
+                            showAgentSwitcherSheet = false
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) WA_ACCENT.copy(alpha = 0.16f) else Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                text = agent.name,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (selected) WA_ACCENT else WA_TEXT_PRIMARY
+                            )
+                            Text(
+                                text = agent.role.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WA_TEXT_SECONDARY
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (folderDialogConvId != null) {
+        AlertDialog(
+            onDismissRequest = { folderDialogConvId = null },
+            containerColor = WA_SURFACE,
+            title = { Text("Assign Folder", color = WA_TEXT_PRIMARY) },
+            text = {
+                OutlinedTextField(
+                    value = folderDialogInput,
+                    onValueChange = { folderDialogInput = it },
+                    placeholder = { Text("e.g., Work, Research, Personal") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    folderDialogConvId?.let { viewModel.setConversationFolder(it, folderDialogInput) }
+                    folderDialogConvId = null
+                }) { Text("Save", color = WA_ACCENT) }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderDialogConvId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Quick Instant Tools Sheet (<2 ms offline deterministic tools)
+    if (showQuickToolsSheet) {
+        QuickToolsBottomSheet(
+            onDismiss = { showQuickToolsSheet = false },
+            onRunTool = { toolId, args ->
+                viewModel.runDeterministicTool(toolId, args)
+                showQuickToolsSheet = false
+            },
+            onSendSlashHelp = {
+                viewModel.sendPrompt("/help")
+                showQuickToolsSheet = false
+            }
+        )
+    }
+
+    if (voiceLoopState != com.agentx.core.voice.VoiceLoopState.IDLE) {
+        AlertDialog(
+            onDismissRequest = { voiceController.stopVoiceConversationLoop() },
+            containerColor = WA_SURFACE,
+            title = {
+                Text(
+                    text = when (voiceLoopState) {
+                        com.agentx.core.voice.VoiceLoopState.LISTENING -> "Listening..."
+                        com.agentx.core.voice.VoiceLoopState.THINKING -> "Thinking..."
+                        com.agentx.core.voice.VoiceLoopState.SPEAKING -> "Speaking..."
+                        else -> "Voice Mode"
+                    },
+                    color = WA_ACCENT,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (voiceLoopState == com.agentx.core.voice.VoiceLoopState.SPEAKING) {
+                        "Tap Interrupt to speak immediately, or End Voice to exit hands-free mode."
+                    } else {
+                        "Hands-free voice loop active. Speak naturally."
+                    },
+                    color = WA_TEXT_PRIMARY
+                )
+            },
+            confirmButton = {
+                Button(onClick = { voiceController.bargeInToListen() }) {
+                    Text("Interrupt / Speak")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { voiceController.stopVoiceConversationLoop() }) {
+                    Text("End Voice", color = AlertRose)
+                }
+            }
+        )
+    }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -776,24 +1217,29 @@ fun ChatScreen(
 @Composable
 private fun WhatsAppTopBar(
     conversationTitle: String,
+    activeAgentName: String = "Assistant",
     activeModel: GGUFModel?,
     modelStatus: ModelStatus? = null,
     gatewayHealth: com.agentx.core.network.GatewayHeartbeatMonitor.GatewayHealthState? = null,
     cloudConfig: CloudModelConfig? = null,
     isImeVisible: Boolean = false,
     onTitleClick: () -> Unit,
+    onAgentBadgeClick: () -> Unit = {},
     onMenuClick: () -> Unit,
     onModelBadgeClick: () -> Unit,
     onNewChatClick: () -> Unit = {},
     onNavigateToMonitor: () -> Unit,
     onRenameClick: () -> Unit,
     onSwitchModelClick: () -> Unit,
+    onQuickToolsClick: () -> Unit = {},
+    onExportTranscriptClick: () -> Unit = {},
     onClearMessagesClick: () -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
     val isCustomGw = cloudConfig?.provider == CloudProvider.CUSTOM_GATEWAY
     val gwStatus = gatewayHealth?.status
+    val isLoadedState = modelStatus?.state == ModelLifecycleState.LOADED || modelStatus?.state == ModelLifecycleState.GENERATING
     val statusDotColor = when {
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTED -> WA_ACCENT
         isCustomGw && (gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTING || gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.DEGRADED) -> Color(0xFFF59E0B)
@@ -808,7 +1254,11 @@ private fun WhatsAppTopBar(
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.CONNECTING -> "Reconnecting..."
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.DEGRADED -> "High Latency • ${gatewayHealth?.latencyMs}ms"
         isCustomGw && gwStatus == com.agentx.core.network.GatewayHeartbeatMonitor.ConnectionStatus.OFFLINE -> "Offline (Local Mode)"
-        else -> activeModel?.name?.take(22) ?: "Online"
+        isLoadedState -> {
+            val memMb = (modelStatus?.memoryUsageBytes ?: 0L) / (1024L * 1024L)
+            if (memMb > 0L) "Local • ${activeModel?.quantization ?: "GGUF"} • ${memMb} MB" else "Local • Ready"
+        }
+        else -> "Local • On-Demand"
     }
 
     TopAppBar(
@@ -878,6 +1328,23 @@ private fun WhatsAppTopBar(
                 Icon(Icons.Default.Add, contentDescription = "New Conversation", tint = WA_ACCENT)
             }
 
+            // Clickable Persona / Specialist Pill
+            Surface(
+                onClick = onAgentBadgeClick,
+                shape = RoundedCornerShape(10.dp),
+                color = WA_BORDER,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            ) {
+                Text(
+                    text = activeAgentName.take(10),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WA_ACCENT,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+            }
+
             // Compact Model Pill Badge
             val isLoadedPill = activeModel != null &&
                 (modelStatus?.state == ModelLifecycleState.LOADED || modelStatus?.state == ModelLifecycleState.GENERATING)
@@ -945,6 +1412,22 @@ private fun WhatsAppTopBar(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("Instant Tools (⚡)", color = WA_ACCENT) },
+                        leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null, tint = WA_ACCENT) },
+                        onClick = {
+                            showMenu = false
+                            onQuickToolsClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share Transcript", color = WA_TEXT_PRIMARY) },
+                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = WA_ACCENT) },
+                        onClick = {
+                            showMenu = false
+                            onExportTranscriptClick()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Switch Model", color = WA_TEXT_PRIMARY) },
                         leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = WA_ACCENT) },
                         onClick = {
@@ -1008,6 +1491,7 @@ private fun LiveMetricsHud(metrics: LiveInferenceMetrics) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = WA_SURFACE,
+        border = BorderStroke(1.dp, WA_BORDER),
         modifier = Modifier.padding(vertical = 4.dp, horizontal = 8.dp)
     ) {
         Row(
@@ -1018,11 +1502,22 @@ private fun LiveMetricsHud(metrics: LiveInferenceMetrics) {
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(WA_ACCENT)
+                    .background(if (metrics.tokensGenerated == 0) Color(0xFFF59E0B) else WA_ACCENT)
             )
             Spacer(modifier = Modifier.width(6.dp))
+            val labelText = if (metrics.tokensGenerated == 0) {
+                metrics.phaseLabel.ifBlank { "Evaluating prompt..." }
+            } else {
+                buildString {
+                    append("⚡ ${String.format("%.1f", metrics.tokensPerSecond)} t/s • ${metrics.tokensGenerated} tok")
+                    if (metrics.kvCacheHitPercent > 0) {
+                        append(" • KV ${metrics.kvCacheHitPercent}%")
+                    }
+                    append(" • ${String.format("%.1f", metrics.elapsedSeconds)}s")
+                }
+            }
             Text(
-                "⚡ ${String.format("%.1f", metrics.tokensPerSecond)} t/s • ${metrics.tokensGenerated} tokens • ${String.format("%.1f", metrics.elapsedSeconds)}s",
+                text = labelText,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = WA_TEXT_PRIMARY
@@ -1296,8 +1791,11 @@ private fun EmptyChatPlaceholder(
 fun ChatMessageItem(
     message: Message,
     onRegenerate: () -> Unit,
+    onEdit: () -> Unit = {},
     onDelete: () -> Unit,
-    isStreamingActive: Boolean
+    isStreamingActive: Boolean,
+    isSpeaking: Boolean = false,
+    onToggleSpeak: () -> Unit = {}
 ) {
     val isUser = message.role == MessageRole.USER
     val clipboardManager = LocalClipboardManager.current
@@ -1391,10 +1889,26 @@ fun ChatMessageItem(
                         lineHeight = 22.sp
                     )
                 } else {
-                    MarkdownText(
-                        markdown = message.content,
-                        textColor = WA_TEXT_PRIMARY
-                    )
+                    val parsed = remember(message.content, message.status) {
+                        ReasoningContentParser.parse(
+                            rawContent = message.content,
+                            isStreamingMessage = message.status == MessageStatus.STREAMING
+                        )
+                    }
+                    if (!parsed.thinkingText.isNullOrBlank()) {
+                        ReasoningTraceCard(
+                            thinkingText = parsed.thinkingText!!,
+                            isStreaming = parsed.isThinkingInProgress
+                        )
+                    }
+                    if (parsed.mainContent.isNotBlank()) {
+                        MarkdownText(
+                            markdown = parsed.mainContent,
+                            textColor = WA_TEXT_PRIMARY
+                        )
+                    } else if (message.status == MessageStatus.STREAMING && !parsed.isThinkingInProgress && parsed.thinkingText.isNullOrBlank()) {
+                        StreamingIndicator(agentName = message.senderName.ifBlank { "Assistant" })
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1413,6 +1927,9 @@ fun ChatMessageItem(
                                     append("⚡ ${message.tokenCount} tok")
                                     message.tokensPerSecond?.takeIf { it > 0 }?.let {
                                         append(" • %.1f t/s".format(it))
+                                    }
+                                    message.ttftMs?.takeIf { it > 0 }?.let { ttft ->
+                                        append(" • ${String.format("%.1f", ttft / 1000.0)}s TTFT")
                                     }
                                 }
                                 Text(
@@ -1442,6 +1959,21 @@ fun ChatMessageItem(
                                     tint = if (isCopied) WA_ACCENT else WA_TIMESTAMP.copy(alpha = 0.7f),
                                     modifier = Modifier.size(12.dp)
                                 )
+                            }
+
+                            if (!isStreamingActive && message.content.isNotBlank()) {
+                                Spacer(modifier = Modifier.width(2.dp))
+                                IconButton(
+                                    onClick = onToggleSpeak,
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
+                                        tint = if (isSpeaking) AlertRose else WA_TIMESTAMP.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
 
                             // Discreet Regenerate icon
@@ -1479,7 +2011,19 @@ fun ChatMessageItem(
                     // Timestamp and delivery checks
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isUser) {
-                            // User message quick copy
+                            // User message quick edit-and-reuse & copy
+                            IconButton(
+                                onClick = onEdit,
+                                modifier = Modifier.size(18.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit in composer",
+                                    tint = WA_TIMESTAMP.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
                             IconButton(
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(message.content))
@@ -1520,6 +2064,75 @@ fun ChatMessageItem(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReasoningTraceCard(
+    thinkingText: String,
+    isStreaming: Boolean
+) {
+    var isExpanded by remember { mutableStateOf(isStreaming) }
+    LaunchedEffect(isStreaming) {
+        if (isStreaming) isExpanded = true
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = WA_THINK_SURFACE,
+        border = BorderStroke(1.dp, WA_ACCENT.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .clickable { isExpanded = !isExpanded }
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Psychology,
+                    contentDescription = null,
+                    tint = WA_ACCENT,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isStreaming) "Reasoning Trace..." else "Reasoning Trace",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = WA_ACCENT,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isStreaming) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.5.dp,
+                        color = WA_ACCENT
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = WA_TEXT_SECONDARY,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            AnimatedVisibility(visible = isExpanded) {
+                Text(
+                    text = thinkingText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        color = WA_TEXT_SECONDARY
+                    ),
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
     }
@@ -1580,9 +2193,20 @@ fun ChatInputBar(
     activeModelName: String = "llama.cpp",
     attachedImagePath: String? = null,
     onRemoveAttachment: () -> Unit = {},
+    attachedDocuments: List<Pair<String, String>> = emptyList(),
+    onRemoveDocument: (String) -> Unit = {},
+    onPickDocument: () -> Unit = {},
     onPickGallery: () -> Unit = {},
     onCaptureCamera: () -> Unit = {},
-    onShowModelSwitcher: () -> Unit = {}
+    onShowModelSwitcher: () -> Unit = {},
+    onShowQuickTools: () -> Unit = {},
+    isListeningVoice: Boolean = false,
+    onToggleVoiceInput: () -> Unit = {},
+    webSearchEnabled: Boolean = false,
+    onToggleWebSearch: () -> Unit = {},
+    autoToolsEnabled: Boolean = false,
+    onToggleAutoTools: () -> Unit = {},
+    onStartVoiceMode: () -> Unit = {}
 ) {
     var showAttachmentMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -1596,6 +2220,85 @@ fun ChatInputBar(
             HorizontalDivider(color = WA_BORDER, thickness = 0.5.dp)
 
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = webSearchEnabled,
+                        onClick = onToggleWebSearch,
+                        label = { Text("Web Search", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = autoToolsEnabled,
+                        onClick = onToggleAutoTools,
+                        label = { Text("Auto Tools", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onStartVoiceMode,
+                        label = { Text("Voice Mode", fontSize = 11.sp) }
+                    )
+                }
+
+                // Attached RAG Knowledge Documents Pills
+                AnimatedVisibility(
+                    visible = attachedDocuments.isNotEmpty(),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        items(attachedDocuments, key = { it.first }) { (docId, docName) ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = WA_SURFACE,
+                                border = BorderStroke(1.dp, WA_ACCENT.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Description,
+                                        contentDescription = null,
+                                        tint = WA_ACCENT,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = docName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = WA_TEXT_PRIMARY,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 160.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    IconButton(
+                                        onClick = { onRemoveDocument(docId) },
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Remove document",
+                                            tint = AlertRose,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Attached Media Preview Capsule
                 AnimatedVisibility(
@@ -1689,29 +2392,46 @@ fun ChatInputBar(
                                 .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Attachment icon (paperclip) on left — always visible
+                            // Quick Deterministic Tools icon (calc, json, time, storage, /help)
+                            IconButton(
+                                onClick = onShowQuickTools,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = "Instant Tools",
+                                    tint = WA_ACCENT,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Attachment icon (paperclip) on left — always visible for docs & media
                             Box {
                                 IconButton(
-                                    onClick = {
-                                        if (isMultimodalCapable) showAttachmentMenu = true
-                                    },
+                                    onClick = { showAttachmentMenu = true },
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (attachedImagePath != null) Icons.Default.Image else Icons.Default.AttachFile,
-                                        contentDescription = "Attach media",
-                                        tint = if (attachedImagePath != null) WA_ACCENT
-                                               else if (isMultimodalCapable) WA_TEXT_SECONDARY
-                                               else WA_TEXT_SECONDARY.copy(alpha = 0.4f),
+                                        contentDescription = "Attach document or media",
+                                        tint = if (attachedImagePath != null || attachedDocuments.isNotEmpty()) WA_ACCENT else WA_TEXT_SECONDARY,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                if (isMultimodalCapable) {
-                                    DropdownMenu(
-                                        expanded = showAttachmentMenu,
-                                        onDismissRequest = { showAttachmentMenu = false },
-                                        modifier = Modifier.background(WA_SURFACE)
-                                    ) {
+                                DropdownMenu(
+                                    expanded = showAttachmentMenu,
+                                    onDismissRequest = { showAttachmentMenu = false },
+                                    modifier = Modifier.background(WA_SURFACE)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Document (PDF / TXT / MD / CSV)", color = WA_TEXT_PRIMARY) },
+                                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = WA_ACCENT) },
+                                        onClick = {
+                                            showAttachmentMenu = false
+                                            onPickDocument()
+                                        }
+                                    )
+                                    if (isMultimodalCapable) {
                                         DropdownMenuItem(
                                             text = { Text("Photo Library / Gallery", color = WA_TEXT_PRIMARY) },
                                             leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = WA_ACCENT) },
@@ -1762,6 +2482,18 @@ fun ChatInputBar(
                                     cursorColor = WA_ACCENT
                                 )
                             )
+
+                            IconButton(
+                                onClick = onToggleVoiceInput,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isListeningVoice) Icons.Default.Stop else Icons.Default.Mic,
+                                    contentDescription = if (isListeningVoice) "Stop dictation" else "Voice input",
+                                    tint = if (isListeningVoice) AlertRose else WA_TEXT_SECONDARY,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1877,7 +2609,7 @@ fun ModelSwitcherBottomSheet(
         mutableStateOf(state.cloudConfig.geminiApiKey)
     }
     var geminiModelSelected by remember(state.cloudConfig.modelName) {
-        mutableStateOf(if (state.cloudConfig.modelName.startsWith("gemini")) state.cloudConfig.modelName else "gemini-3.8-flash")
+        mutableStateOf(if (state.cloudConfig.modelName.startsWith("gemini-2.")) state.cloudConfig.modelName else "gemini-2.5-flash")
     }
     var showGeminiKey by remember { mutableStateOf(false) }
 
@@ -2422,6 +3154,141 @@ private fun ProviderTabChip(
                 fontSize = 10.sp,
                 color = TextSecondary
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickToolsBottomSheet(
+    onDismiss: () -> Unit,
+    onRunTool: (toolId: String, argumentsJson: String) -> Unit,
+    onSendSlashHelp: () -> Unit
+) {
+    var selectedTool by remember { mutableStateOf("tool_math_calc") }
+    var exprInput by remember { mutableStateOf("") }
+    var jsonInput by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = WA_SURFACE
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Bolt, contentDescription = null, tint = WA_ACCENT)
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Instant Deterministic Tools (<2 ms)", fontWeight = FontWeight.Bold, color = WA_TEXT_PRIMARY, style = MaterialTheme.typography.titleMedium)
+                    Text("Run 100% offline with zero LLM wait • Also type /help in chat", color = WA_TEXT_SECONDARY, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val quickPresets = listOf(
+                    "🕒 Date & Time" to { onRunTool("tool_datetime", "{}") },
+                    "💾 Storage Free" to { onRunTool("tool_free_storage", "{}") },
+                    "🧠 RAM Status" to { onRunTool("tool_memory_status", "{}") },
+                    "📱 Device Info" to { onRunTool("tool_device_status", "{}") },
+                    "❓ /help" to onSendSlashHelp
+                )
+                items(quickPresets.size) { idx ->
+                    val (label, action) = quickPresets[idx]
+                    Surface(
+                        onClick = action,
+                        shape = RoundedCornerShape(12.dp),
+                        color = WA_BG
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WA_ACCENT,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("tool_math_calc" to "Calculator", "tool_json_validator" to "JSON Validator").forEach { (id, title) ->
+                    val active = selectedTool == id
+                    Surface(
+                        onClick = { selectedTool = id },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) WA_ACCENT.copy(alpha = 0.2f) else WA_BG,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            title,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = if (active) WA_ACCENT else WA_TEXT_SECONDARY,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp)
+                        )
+                    }
+                }
+            }
+
+            if (selectedTool == "tool_math_calc") {
+                OutlinedTextField(
+                    value = exprInput,
+                    onValueChange = { exprInput = it },
+                    label = { Text("Expression (e.g. 15 * (4 + 6) / 2)", color = WA_TEXT_SECONDARY) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    onClick = {
+                        if (exprInput.isNotBlank()) {
+                            val safe = exprInput.replace("\\", "\\\\").replace("\"", "\\\"")
+                            onRunTool("tool_math_calc", """{"expression":"$safe"}""")
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = WA_ACCENT,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Calculate Deterministically",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                    )
+                }
+            } else {
+                OutlinedTextField(
+                    value = jsonInput,
+                    onValueChange = { jsonInput = it },
+                    label = { Text("Paste JSON string to validate", color = WA_TEXT_SECONDARY) },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    onClick = {
+                        if (jsonInput.isNotBlank()) {
+                            val encoded = org.json.JSONObject.quote(jsonInput)
+                            onRunTool("tool_json_validator", """{"json_content":$encoded}""")
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = WA_ACCENT,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Validate JSON Structure",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

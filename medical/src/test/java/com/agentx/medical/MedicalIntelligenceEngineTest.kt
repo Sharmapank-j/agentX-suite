@@ -229,6 +229,8 @@ class MedicalIntelligenceEngineTest {
 
         assertTrue(prompt.contains("CRITICAL MEDICAL ALERT — EMERGENCY / RESUSCITATION PROTOCOL"))
         assertTrue(prompt.contains("ABCDE"))
+        assertTrue(prompt.contains("EVIDENCE-BASED STANDARDS"))
+        assertTrue(prompt.contains("Do NOT fabricate or guess trial names"))
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -259,5 +261,26 @@ class MedicalIntelligenceEngineTest {
 
         assertEquals("Score calculation query must classify as CLINICAL_CALCULATION",
             MedicalQueryIntent.CLINICAL_CALCULATION, classification.intent)
+    }
+
+    @Test
+    fun testStableSystemPromptPreservesKvCachePrefixAcrossClinicalDomains() {
+        val stable1 = MedicalPromptBuilder.buildStableSystemPrompt(
+            style = com.agentx.medical.intelligence.ResponseStyle.CLINICAL_PROFESSIONAL,
+            depth = com.agentx.medical.intelligence.AnswerDepth.DETAILED
+        )
+        val stable2 = MedicalPromptBuilder.buildStableSystemPrompt(
+            style = com.agentx.medical.intelligence.ResponseStyle.CLINICAL_PROFESSIONAL,
+            depth = com.agentx.medical.intelligence.AnswerDepth.DETAILED
+        )
+        assertEquals("Stable system prompt must be byte-identical across turns for KV-cache reuse", stable1, stable2)
+
+        val pulmClass = MedicalQueryClassifier.classify("First-line management of COPD exacerbation")
+        val toxClass = MedicalQueryClassifier.classify("NAC antidote protocol for paracetamol overdose")
+        val augPulm = MedicalPromptBuilder.augmentUserPrompt("COPD Q", com.agentx.medical.intelligence.ResponseStyle.CLINICAL_PROFESSIONAL, com.agentx.medical.intelligence.AnswerDepth.DETAILED, pulmClass)
+        val augTox = MedicalPromptBuilder.augmentUserPrompt("OD Q", com.agentx.medical.intelligence.ResponseStyle.CLINICAL_PROFESSIONAL, com.agentx.medical.intelligence.AnswerDepth.DETAILED, toxClass)
+
+        assertTrue(augPulm.contains("Specialty:"))
+        assertTrue(augTox.contains("Specialty:") && augPulm != augTox)
     }
 }

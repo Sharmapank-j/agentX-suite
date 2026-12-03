@@ -110,4 +110,12 @@ class AgentAndToolFrameworkTest {
         assertEquals(0, chunks[0].chunkIndex)
         assertTrue(chunks[0].text.contains("Word1"))
     }
+
+    @Test
+    fun testCalculatorToolSupportsFullBodmasParentheses() {
+        val res = com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression("15 * (4 + 6) / 2")
+        assertEquals(75.0, res, 1e-6)
+        assertEquals(14.0, com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression("2 + 3 * 4"), 1e-6)
+        assertEquals(9.0, com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression("3 ^ 2"), 1e-6)
+    }
 }

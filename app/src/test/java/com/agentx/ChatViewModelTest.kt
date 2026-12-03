@@ -267,6 +267,23 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun testDeterministicSlashCommandsBypassLlmAndExportMarkdown() = runTest(testDispatcher) {
+        backgroundScope.launch { viewModel.uiState.collect { } }
+        testScheduler.advanceUntilIdle()
+
+        viewModel.sendPrompt("/calc 15 * (4 + 6) / 2")
+        testScheduler.advanceUntilIdle()
+
+        val msgs = viewModel.uiState.value.messages
+        assertEquals(2, msgs.size)
+        assertTrue("Expected deterministic result 75, got: ${msgs[1].content}", msgs[1].content.contains("75"))
+
+        val md = viewModel.exportConversationMarkdown()
+        assertTrue(md.contains("/calc 15 * (4 + 6) / 2"))
+        assertTrue(md.contains("75"))
+    }
+
+    @Test
     fun testSwitchingConversationsLoadsOnlySelectedConversationMessages() = runTest(testDispatcher) {
         backgroundScope.launch { viewModel.uiState.collect { } }
         testScheduler.advanceUntilIdle()
@@ -330,6 +347,29 @@ class FakeConversationRepository : ConversationRepository {
     val allMessages = MutableStateFlow<List<Message>>(emptyList())
 
     override fun getAllConversations(): Flow<List<Conversation>> = conversations
+
+    override fun searchConversations(query: String): Flow<List<Conversation>> =
+        flow {
+            conversations.collect { list ->
+                val q = query.lowercase()
+                emit(list.filter { c ->
+                    c.title.lowercase().contains(q) ||
+                        allMessages.value.any { m -> m.conversationId == c.id && m.content.lowercase().contains(q) }
+                })
+            }
+        }
+
+    override suspend fun setPinned(id: String, pinned: Boolean) {
+        conversations.value = conversations.value.map { if (it.id == id) it.copy(isPinned = pinned) else it }
+    }
+
+    override suspend fun setArchived(id: String, archived: Boolean) {
+        conversations.value = conversations.value.map { if (it.id == id) it.copy(isArchived = archived) else it }
+    }
+
+    override suspend fun setFolder(id: String, folderName: String?) {
+        conversations.value = conversations.value.map { if (it.id == id) it.copy(folderName = folderName) else it }
+    }
 
     override suspend fun getConversationById(id: String): Conversation? =
         conversations.value.find { it.id == id }

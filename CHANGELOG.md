@@ -5,6 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [Unreleased] — Evidence-Based Project Audit (2026-11-27)
+
+### Clinical Evidence & Guardrails (`:medical`)
+- **Primary Literature References in All 14 Calculators (`ToolRuntime.kt`)**: Added peer-reviewed guideline/journal citations to every deterministic clinical calculator (`Cockcroft & Gault 1976`, `Inker et al. NEJM 2021 / KDIGO 2024`, `Figge 1998 / Rastegar 2007`, `Payne 1973`, `Lip et al. Chest 2010`, `Pisters et al. Chest 2010`, `Katz 1973 / Hillier 1999`, `Worthley 1987`, `Bazett / Fridericia 1920`, `Wells et al. 1997 / 2000 / 2003`, `Lim et al. Thorax 2003 / BTS`, `Apgar 1953`, `Mosteller 1987`).
+- **Evidence-Based Prompt Guardrails (`MedicalPromptBuilder.kt`)**: Added explicit anti-fabrication instructions prohibiting guessed trial names, PMIDs, DOIs, or hazard ratios, and enforcing separation between deterministic tool outputs and probabilistic LLM generation.
+- **Database Tool Metadata Alignment (`AgentXMedicalDatabase.kt`)**: Synchronized `agent_coder` and `tool_clinical_calc` descriptions with the 14 actual implemented calculators (removing unimplemented `MELD`, `APACHE II`, and `MAP` references).
+
+### Security, Integrity & Networking Fixes (`:core`, `:app`, `:medical`, `:admin`)
+- **Canonical Sandbox Hardening (`ModelFileManager.kt`)**: Sanitized `modelId` alongside `fileName` during SAF staging and enforced `modelsDir.canonicalPath + File.separator` prefix checks on writes and `file.delete()`.
+- **Serve Metadata & Pairing Fixes (`KtorAgentXServer.kt`, `PairingManager.kt`, `TunnelManager.kt`, `ComponentManifest.kt`)**: Updated `/health` and OTA manifest versions from `1.0.0` to `1.1.1`; replaced fabricated `50.0f` TPS on `/asp/v1/profile` with honest `0.0f` when unmeasured; updated `PairingManager` to publish an active non-revoked API key rather than hardcoding `ax-master-serve-key`.
+- **Honest UDP P2P Documentation (`P2PDataChannel.kt`)**: Clarified docstrings that `P2PDataChannel` streams unencrypted raw UDP JSON packets (not DTLS-SRTP WebRTC).
+
+### Documentation & Claims Reconciliation
+- Reconciled `README.md`, `PRIVACY_POLICY.md`, `SECURITY.md`, `docs/SECURITY.md`, `CONTRIBUTING.md`, `assets/*/README.md`, and all `docs/*.md` files against verified source code, Android manifests (removing false `CAMERA` permission & SAF-only claims), actual test counts (`207` tests / `45` suites), and physical-device test evidence.
+
 ## [1.1.1] — 2026-11-20
 
 ### 📦 Official Release Variant Build & Distribution

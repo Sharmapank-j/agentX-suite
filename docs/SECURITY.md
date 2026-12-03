@@ -1,65 +1,33 @@
-# AgentX Suite — Security Architecture & Hardening Guide (v1.0.0)
+# AgentX Suite — Security Architecture & Verified Posture (v1.1.1)
 
-**Classification:** Official Security Architecture Specification  
-**Version:** 1.0.0 (Production)  
-**Modules Audited:** `:core`, `:app`, `:admin`, `:medical`  
+> This document mirrors the canonical root [SECURITY.md](../SECURITY.md). Please keep both synchronized if security controls change.
+
+**Classification:** Evidence-Based Security Audit & Architecture Specification  
+**Version:** 1.1.1  
+**Audit Date:** November 27, 2026  
+**Modules Audited:** `:core`, `:app`, `:admin`, `:medical`
 
 ---
 
 ## 1. Security Architecture Principles
 
-AgentX Suite is engineered around five fundamental security principles:
-1. **Zero-Trust Edge Serving**: No endpoint is open or unauthenticated by default. Every API request requires a valid API bearer key or authorized pairing session token persisted in an encrypted Room SQLite database.
-2. **End-to-End Cryptographic Isolation**: Cross-network inference communications traverse either an end-to-end encrypted WebRTC P2P DataChannel (DTLS-SRTP) or an authenticated reverse tunnel socket (SSH/TLS 1.3).
-3. **Hardware-Backed Credential Security**: Cloud API tokens (Gemini API keys, custom gateway secrets) are encrypted on-device via AES-256-GCM using keys stored inside the hardware **Android Keystore**, isolated from application space.
-4. **Strict Path Traversal Immunity**: Model staging, scanning, and file removal operations canonicalize target file paths and strictly reject paths attempting to escape allowed application directories or traverse relative directories (`../`).
-5. **Data Sovereign Medical Isolation**: AgentX Medical processes calculations and inferences offline by default. Zero clinical parameters, patient identifiers, or consult histories are transmitted to third-party telemetry services.
+1. **Zero-Trust Edge Serving Default**: `ClientManager` enforces authentication by default (`isAuthEnforced = true`). Requests to protected routes (`/v1/models/load`, `/v1/models/unload`, `/v1/chat/completions`, `/ota/publish`) require a valid Bearer / `X-API-Key` header.
+2. **IP-Aware Developer Key Restriction**: The fallback developer key (`ax-master-serve-key`) is restricted in `ClientManager.isKeyValid()` to loopback (`127.0.0.1`, `::1`, `localhost`) and RFC-1918 private subnets (`10.x`, `172.16–31.x`, `192.168.x`), rejecting public WAN requests via `X-Forwarded-For`.
+3. **Hardware-Backed Credential Storage (`SecureCredentialStore`)**: Cloud API keys and pairing secrets are encrypted on Android via **AES-256-GCM** using keys inside the hardware **Android Keystore** (`enc:v1:` prefix), with transparent migration for legacy plaintext entries. *(Note: During host JVM unit tests where `AndroidKeyStore` does not exist, a fallback AES-128 in-memory test cipher is used.)*
+4. **Canonical Path Traversal Guard (`ModelFileManager` & `OtaVerifier`)**: Model staging sanitizes both `modelId` and `fileName` via `[^a-zA-Z0-9._-]`, verifies destination canonical paths stay inside `modelsDir.canonicalPath + File.separator`, and deletes staged files with `file.delete()`. OTA packages validate SHA-256 checksums and reject `..` / path separators in `OtaVerifier`.
+5. **Local-First Medical Isolation**: Offline mode executes inference and all 14 deterministic calculators locally with zero external network calls (`HipaaOfflineInvariantsTest.kt`).
 
 ---
 
-## 2. Threat Model & Mitigation Matrix
+## 2. Verified Controls & Residual Risks Matrix
 
-| Threat Category | Potential Attack Vector | Applied Mitigation | Verification Method |
+| Area | Implemented Control (Verified in Code) | Residual Risk / Honest Limitation | Verification Evidence |
 | :--- | :--- | :--- | :--- |
-| **Credential Extraction** | Inspection of `SharedPreferences` XML files on rooted/backup devices. | AES-256-GCM encryption with Android Keystore master key via `SecureCredentialStore`. Encrypted strings prefixed with `enc:v1:`. | `SecureCredentialStoreTest.kt` unit test verifies ciphertext generation and key isolation. |
-| **Service Hijacking** | Malicious third-party apps triggering `AgentXServerService` foreground server. | Set `android:exported="false"` in `admin/src/main/AndroidManifest.xml`. Service can only be launched via explicit intents from within the AgentX Serve application. | Static manifest verification and intent resolution checks. |
-| **Path Traversal (LFI)** | Malicious model filename (e.g. `../../system/bin/sh`) supplied during model import or file deletion. | `ModelFileManager` sanitizes names via regex `[^a-zA-Z0-9._-]` and enforces `file.canonicalPath.startsWith(modelsDir.canonicalPath)`. | Staging unit tests and path validation assertions. |
-| **Man-in-the-Middle (MitM)** | Interception of LAN model streaming over unencrypted Wi-Fi. | Embedded `LocalTlsManager` self-signed TLSv1.3 gateway + WebRTC direct P2P DataChannel with mandatory DTLS negotiation. | Handshake logs and SSLContext validation. |
-| **Denial-of-Service / Exhaustion** | Flooding edge server with concurrent inference requests leading to OOM. | Mutex-guarded single-flight inference in `LocalModelServerEngine` + thermal backpressure monitor throttling requests when battery temperature exceeds 42°C. | Concurrent load simulation tests. |
-| **Medical Liability / Misdiagnosis** | AI hallucinating non-existent clinical dosages or replacing clinical judgement. | Deterministic validated mathematical calculators for all clinical scores + mandatory non-diagnostic disclaimers displayed in UI and returned on `/api/v1/clinical/consult`. | `ClinicalCalculatorsTest.kt` unit tests across boundary conditions. |
-
----
-
-## 3. Cryptographic Implementation Details
-
-### 3.1 Android Keystore AES-256-GCM (`SecureCredentialStore`)
-```kotlin
-// Hardware-backed Master Key Generation
-val spec = KeyGenParameterSpec.Builder(
-    KEY_ALIAS,
-    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-)
-    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-    .setKeySize(256)
-    .build()
-```
-- **IV Generation**: SecureRandom 12-byte initialization vector generated per encryption operation.
-- **Tag Length**: 128-bit authentication tag ensuring message integrity and tamper-proofing.
-- **Backward Compatibility**: Automated transparent migration from legacy plaintext keys with zero user data loss.
-
-### 3.2 In-App Reverse Tunnel Security
-- Reverse tunnels (Pinggy / SSH) establish an outbound TCP/SSH session using ECDSA / Ed25519 host key authentication.
-- No inbound ports are opened on carrier NATs or cellular firewalls, completely neutralizing inbound port scanning attacks.
-
-### 3.3 WebRTC P2P DataChannel
-- Direct UDP hole-punching via standard Google STUN infrastructure (`stun:stun.l.google.com:19302`).
-- 6-digit cloud rendezvous exchanges ephemeral SDP offers and ICE candidates without exposing persistent device credentials or local IP topologies.
-
----
-
-## 4. Privacy & Diagnostic Policies
-
-1. **Zero Cloud Telemetry**: AgentX does not bundle Firebase Analytics, Google Crashlytics, Mixpanel, or third-party trackers.
-2. **Log Scrubbing**: Logcat output never logs API keys, bearer tokens, pairing secrets, or private medical conversation transcripts.
-3. **Local Storage Sanitization**: Model uninstallation completely zeros and deletes cached GGUF model files and projector weights from storage.
+| **Credential Storage** | AES-256-GCM via Android Keystore (`SecureCredentialStore.kt`) with 12-byte random IV & 128-bit GCM tag. | `android:allowBackup="true"` is enabled in app manifests; cloud backup exclusion rules should be tightened in future hardening. | `SecureCredentialStoreTest.kt` (3 tests) |
+| **Service Boundaries** | `AgentXServerService` declares `android:exported="false"` in `admin/src/main/AndroidManifest.xml`. | None for external IPC service invocation. | `admin/src/main/AndroidManifest.xml` |
+| **Path Traversal (LFI)** | `ModelFileManager` (`:app` & `:medical`) sanitizes `modelId` + `fileName` and enforces `canonicalPath.startsWith(modelsDir + File.separator)` before write/delete. | `deleteStagedFile` uses standard `file.delete()` (does not securely zero-overwrite multi-GB files before unlinking). | Code audit + `OtaComponentSystemTest.kt` |
+| **Serve Auth & Endpoints** | `/v1/chat/completions`, `/v1/models/load`, `/v1/models/unload`, `/ota/publish` enforce `ClientManager.isKeyValid()`. | `/health`, `/v1/models`, `/asp/v1/profile`, `/ota/manifest`, `/ota/download/{id}`, and `/api/v1/clinical/consult` are intentionally readable without auth for discovery/OTA; `/v1/embeddings` and `/v1/agents/execute` fail closed with HTTP `501`. | `KtorAgentXServer.kt`, `AgentXServerServingTest.kt` (4 tests) |
+| **Transport Encryption (LAN & WAN)** | **WAN:** `TunnelManager` opens an outbound SSH reverse tunnel via JSch (`port 443`/`22`) to Pinggy exposing an HTTPS URL.<br>**LAN:** Ktor CIO serves HTTP on `:8080`. | **1.** `LocalTlsManager` generates an RSA-2048 fingerprint and `SSLContext` helper, but Ktor CIO does **not** currently mount an active port `8443` HTTPS listener.<br>**2.** `TunnelManager` sets `StrictHostKeyChecking = "no"` for ephemeral SSH connections.<br>**3.** `android:usesCleartextTraffic="true"` is enabled for LAN `http://` client testing. | `KtorAgentXServer.kt`, `LocalTlsManager.kt`, `TunnelManager.kt` |
+| **Experimental UDP P2P (`P2PDataChannel`)** | `StunClient` resolves reflexive IP/port; `RendezvousService` exchanges 6-digit pairing tickets via `kvdb.io`. | `P2PDataChannel` sends **unencrypted raw UDP JSON packets** (`MAGIC_BYTE = 0x58`) without DTLS-SRTP or per-packet authentication tokens. Use Pinggy HTTPS for encrypted remote traffic. | `P2PDataChannel.kt`, `PairingManager.kt` |
+| **Storage Permissions** | `MANAGE_EXTERNAL_STORAGE` + `READ_EXTERNAL_STORAGE` (<=API 32) declared to access `/sdcard/Download/*.gguf`. | Broad POSIX permission needed by `llama.cpp` native `fopen`; Play Store release would require SAF-only refactoring (`stageModelFile` copy). | App `AndroidManifest.xml` files |
+| **Clinical Guardrails** | 14 deterministic Kotlin calculators with peer-reviewed citations + non-exhaustive `DrugSafetyChecker` disclaimer + EBM anti-fabrication system prompt rules. | LLM narrative outputs remain probabilistic and must never replace licensed clinical judgment. | `ClinicalCalculatorsTest.kt` (16 tests), `MedicalIntelligenceEngineTest.kt` (15 tests) |

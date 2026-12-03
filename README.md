@@ -1,169 +1,113 @@
-# AgentX Suite v1.1.0 — Production AI Ecosystem for Android
+# AgentX Suite v1.1.1 — Offline-First AI Ecosystem for Android
 
 [![Android CI](https://github.com/Sharmapank-j/agentX-suite/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Sharmapank-j/agentX-suite/actions/workflows/android-ci.yml)
-[![Version](https://img.shields.io/badge/version-v1.1.0-00E5FF.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.1.1-00E5FF.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Architecture](https://img.shields.io/badge/architecture-Multi--Module%20Kotlin-8E24AA.svg)](docs/ARCHITECTURE.md)
-[![Security](https://img.shields.io/badge/security-Keystore%20AES--256--GCM-00C853.svg)](docs/SECURITY.md)
+[![Security](https://img.shields.io/badge/security-Keystore%20AES--256--GCM-00C853.svg)](SECURITY.md)
 
-**AgentX Suite** is a production-grade, offline-first artificial intelligence ecosystem engineered for Android devices. Powered by upstream `llama.cpp` native compilation (`libagentx_llama.so`), the suite executes real quantized GGUF large language and multimodal vision models locally on mobile hardware with zero cloud dependency, zero data exfiltration, and microsecond latency.
+**AgentX Suite** is an offline-first, multi-module artificial intelligence ecosystem engineered for Android devices. Powered by a pinned upstream `llama.cpp` native build (`libagentx_llama.so` compiled via NDK 27 + CMake 3.22.1 with `mtmd` multimodal support), the suite executes quantized `.gguf` language and vision models locally on device hardware with zero telemetry and optional LAN/WAN edge serving.
 
 ---
 
-## The Three Applications
+## The Three Applications (+ Shared Core Library)
 
-| Application | Role & Package ID | Key Capabilities |
+| Module / App | Role & Package ID | Verified Capabilities |
 | :--- | :--- | :--- |
-| **AgentX** | Flagship AI Assistant<br>`com.agentx` | • Dynamic local GGUF model hub & safe hot-swapping<br>• Multimodal vision engine (text + image reasoning)<br>• Multi-agent workflows & extensible tool calling<br>• Hardware profiler (TTFT, token/s, RAM PSS, thermals)<br>• Dynamic M3 Cyber Obsidian / Cyber Light UI |
-| **AgentX Medical** | Clinical AI Suite<br>`com.agentx.medical.debug` | • HIPAA-compliant offline-first clinical intelligence & education<br>• 21 medical specialties & 20+ query intents with dynamic prompt matrix (5 styles × 5 depths)<br>• Modular Component OTA updates for hot-patching clinical guidelines & formulas<br>• Deterministic calculators (CHA2DS2-VASc, Wells, eGFR, MAP, qSOFA)<br>• M3 Clinical Obsidian / Clinical Light UI |
-| **AgentX Serve** | Universal Edge AI Server<br>`com.agentx.admin.debug` | • Embedded Ktor OpenAI-compatible REST server (`:8080`)<br>• Universal Cross-Network Serving (any device, 4G/5G/Wi-Fi across CGNAT)<br>• In-App SSH reverse-tunnel broker with ephemeral RSA key generation & window draining<br>• OTA Component Distribution Hub (`/ota/manifest.json`, `/ota/download/{id}`)<br>• Embedded responsive Web Chat Client & M3 Cyber HUD UI |
+| **AgentX** (`:app`) | Flagship AI Assistant<br>`com.agentx` | • Local `.gguf` discovery, SAF staging (`ModelFileManager`), and mutex-guarded hot-swapping<br>• Multimodal vision inference (`llama-clip` / `mmproj-*.gguf`) and optional cloud Gemini fallback<br>• Multi-agent workflows, structured tool calling, and strict per-conversation memory isolation<br>• Hardware profiler (TTFT, tokens/sec, `/proc/meminfo` & `/proc/self/statm` RSS, thermal state)<br>• Edge-to-edge Material 3 UI with light/dark themes and responsive IME navigation |
+| **AgentX Medical** (`:medical`) | Clinical Decision-Support & Education<br>`com.agentx.medical` *(debug: `.debug`)* | • Offline-first clinical education & decision-support tool with explicit non-diagnostic disclaimers<br>• 21 clinical disciplines, 20+ query intents, 3 urgency tiers, and 5×5 Style × Depth matrix<br>• **14 deterministic clinical calculators** with peer-reviewed literature references (`Cockcroft-Gault`, `CKD-EPI 2021 eGFR`, `Anion Gap + Δ/Δ`, `Corrected Ca`, `CHA₂DS₂-VASc`, `HAS-BLED`, `Corrected Na`, `Serum Osmolality`, `QTc Bazett/Fridericia`, `Wells DVT`, `Wells PE`, `CURB-65`, `APGAR`, `BMI/BSA Mosteller`)<br>• Curated `DrugSafetyChecker` (20 interaction pairs, 10 black-box warnings) & `LabInterpreter` (25 reference intervals)<br>• Modular OTA component update engine (`OtaUpdateManager` + `DynamicMedicalKnowledgeManager`) |
+| **AgentX Serve** (`:admin`) | On-Device Edge AI Server & Gateway<br>`com.agentx.admin` *(debug: `.debug`)* | • Embedded Ktor CIO OpenAI-compatible HTTP/SSE server (port `8080`): `/health`, `/v1/models`, `/v1/chat/completions`, `/asp/v1/profile`<br>• In-app SSH reverse port-forwarding (`TunnelManager` via JSch to `free.pinggy.io` / `a.pinggy.io` port 443/22) for cross-network HTTPS access<br>• Zero-Trust API key auth (`ClientManager` + Room DB); public WAN requests with static dev key rejected<br>• Dynamic CPU thread allocation (`1..cores`, default `max(1, cores - 1)`) and thermal throttling (`>42°C`)<br>• OTA Distribution Hub (`/ota/manifest.json`, `/ota/download/{id}`) and embedded HTML web chat UI |
+| **AgentX Core** (`:core`) | Shared Library<br>`com.agentx:core:1.1.1` | • Native C++ JNI bridge (`LlamaCppNativeBridge` + `llama_jni.cpp`) for `arm64-v8a` and `x86_64`<br>• Binary `GgufMetadataParser`, `HardwareProfiler`, `SecureCredentialStore` (Android Keystore AES-256-GCM)<br>• `RagEngine`, `LongTermMemory`, `HttpMcpClient`, `OtaVerifier`, `StunClient`, `RendezvousService`, and `P2PDataChannel` |
 
 ---
 
-## Key Platform Innovations in v1.1.0
+## Verified Architecture & Network Behavior
 
-### 1. Universal Cross-Network Serving (AgentX Serve)
-- **Universal Multi-Network Access**: Serve AI models to any device anywhere (cellular 4G/5G, foreign Wi-Fi, or corporate networks) bypassing carrier-grade NATs (CGNAT) without router port-forwarding.
-- **Embedded Reverse SSH Tunneling**: In-app JSch tunnel engine auto-negotiating port 443 SSL failover (`a.pinggy.io:443`) with ephemeral in-memory 2048-bit RSA keypairs.
-- **Background IO Window Draining**: Dedicated coroutine stream draining preventing SSH channel window exhaustion and eliminating connection freeze.
-- **Zero-Trust Token Security**: IP-aware bearer authorization. Public WAN access using static developer keys is strictly rejected while allowing private LAN/loopback testing.
-
-### 2. Medical Intelligence Engine (AgentX Medical Phase 1)
-- **21 Clinical Disciplines**: Specialized prompt directives and keyword mappings covering Cardiology, Pulmonology, Endocrinology, Nephrology, Surgery, Pediatrics, and more.
-- **20+ Clinical Query Intents**: Structured clinical management, differential diagnosis, pharmacotherapy, resuscitation algorithms, and diagnostic evaluations.
-- **25 Matrix Generation Matrix**: Harmonization of 5 User Response Styles (Medical Student, Clinical Professional, Advanced, Research, Viva) with 5 Conversation Answer Depths (Brief, Standard, Detailed, Advanced, Expert).
-- **Word-Boundary Safe Classifier**: Regex-bounded entity extraction and intent prioritization preventing keyword collisions.
-- **Emergency ABCDE Triage Overrides**: Critical emergency alerts prepending resuscitation protocols for time-critical conditions.
-
-### 3. Modular Component-Level OTA Updates
-- **Hot-Patching Without APK Reinstalls**: Update medical intelligence packs, clinical guidelines, model weights, prompt templates, and web assets independently.
-- **Cryptographic Verification**: Streaming SHA-256 integrity validation and directory traversal prevention.
-- **Atomic Local Registry & Rollback**: Sandboxed version directories with 1-click rollback to compiled built-ins.
-- **Live In-Memory Hot-Reloading**: `DynamicMedicalKnowledgeManager` hot-reloads clinical guidelines and entity dictionaries in-memory immediately upon download.
-- **OTA Distribution Hub**: AgentX Serve exposes `/ota/manifest.json` and `/ota/download/{id}` for ecosystem client devices.
+1. **Local GGUF Inference (`libagentx_llama.so`):**
+   - Pinned to upstream `ggml-org/llama.cpp` commit `d38bea34227bbf9069d62fdc239c98ab6e05435a` with `-O3 -DNDEBUG` and ARMv8.2-A DotProd/FP16 optimizations on `arm64-v8a`.
+   - CPU-first execution using `LLAMA_LOAD_MODE_MMAP` and a conservative 10-minute generation wake lock safeguard.
+2. **Cross-Network Serving & Transport Boundaries:**
+   - **LAN HTTP/SSE:** Ktor CIO binds `0.0.0.0:8080` when `enableLan = true` (or `127.0.0.1:8080` when disabled) and advertises `_agentx-serve._tcp` via Android `NsdManager`. Note: `LocalTlsManager` generates a local RSA-2048 fingerprint and `SSLContext` helper, while Ktor currently serves plaintext HTTP on `:8080`.
+   - **Encrypted WAN Tunneling:** `TunnelManager` establishes an outbound SSH reverse tunnel via JSch to Pinggy (`port 443` SSL / `port 22`) exposing a public `https://` endpoint without inbound router ports.
+   - **Experimental UDP P2P & Cloud Rendezvous:** `PairingManager` discovers reflexive UDP addresses via `StunClient` (`stun.l.google.com:19302`) and exchanges 6-digit pairing tickets via `RendezvousService` (`kvdb.io`). Note that `P2PDataChannel` streams raw UDP JSON packets (without DTLS-SRTP encryption); use the Pinggy HTTPS tunnel when end-to-end WAN transport encryption is required.
+3. **Storage & Permissions Disclosure:**
+   - Uses Storage Access Framework (`ModelFileManager`) plus `MANAGE_EXTERNAL_STORAGE` / `READ_EXTERNAL_STORAGE` (maxSdk 32) to discover user `.gguf` weights in `/sdcard/Download` and `/sdcard/Documents`.
+   - Zero telemetry SDKs (no Firebase, Crashlytics, Mixpanel, or ad networks). See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) and [SECURITY.md](SECURITY.md) for the exact manifest-verified permission and security posture.
 
 ---
 
-## Brand Identity & Design System
+## Physical Device Verification Evidence
 
-AgentX Suite v1.0.0 introduces a cohesive, recognizable brand identity system across all three applications:
+Verification was recorded on physical Xiaomi POCO `2201116PI` hardware (Snapdragon 695 5G, `arm64-v8a`, Android 13 API 33, serial `5eb1d795a3b4`) using `medimind-v2-q5_k_m.gguf` (1,125,050,016 bytes, `Q5_K_M`):
 
-- **Neural-X Mark**: A precision geometric symbol combining neural network topology with an architectural X motif.
-- **Adaptive Vector Launcher Icons**: Fully compliant with Android 108dp icon viewports and 72dp safe circles across all densities (MDPI to XXXHDPI).
-- **Three Distinguishable Brand Colorways**:
-  - **AgentX Flagship**: Cyber Cyan (`#00E5FF`) on Deep Obsidian (`#0D1117`).
-  - **AgentX Medical**: Clinical Teal (`#00B4D8`) & Caduceus Green (`#00E676`) on Hospital Slate (`#0B131E`).
-  - **AgentX Serve**: Terminal Amber (`#FF9100`) & Matrix Neon (`#00E676`) on Carbon Black (`#0C0E12`).
-- **Complete Guidelines**: Detailed in [docs/BRAND_GUIDELINES.md](docs/BRAND_GUIDELINES.md) and [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
-
----
-
-## Physical Device Verification Baseline
-
-Real hardware testing performed on physical Android hardware with 100% offline airplane mode:
-
-- **Device:** Xiaomi POCO `2201116PI` (Poco X4 Pro 5G)
-- **OS / SoC:** Android 13 (API 33), Qualcomm Snapdragon 695 5G (8-core Kryo 660: 2 Fast Cores @ 2.2GHz + 6 Efficiency Cores @ 1.8GHz, `arm64-v8a`)
-- **Memory / Storage:** 8 GB RAM, 128 GB Storage
-- **Tested Model:** `medimind-v2-q5_k_m.gguf` (1,125,050,016 bytes, Q5_K_M quantization)
-- **Verified Benchmark Metrics:**
-  - **AgentX Turn 1:** Prompt `"Explain what causes hypertension in 2 sentences"` → **241 tokens generated at 8.6 tokens/sec**
-  - **AgentX Turn 2:** Prompt `"What are 3 ways to lower it?"` → 335 history tokens evaluated in 5.2s, **242 tokens generated at 8.5 tokens/sec**
-  - **AgentX Medical:** Prompt `"What are the primary clinical indications for ACE inhibitors?"` → **211 tokens generated at 8.5 tokens/sec**
-  - **AgentX Serve:** OpenAI REST server active at `http://10.212.62.157:8080`, returning local GGUF models via `/v1/models` and streaming tokens via `/v1/chat/completions`
-  - **Sustained Throughput:** ~8.5–8.6 tokens/sec
-  - **Memory Footprint:** ~1.2 GB PSS native virtual memory mapping
-  - **Thermals:** Battery temp ~32.3°C, Thermal Status 0 (Optimal)
+* **Strict Offline Stress Benchmark (Nov 8, 2026 — [docs/LLAMA_CPP_ANDROID.md](docs/LLAMA_CPP_ANDROID.md)):**
+  * Environment: Airplane Mode (`airplane_mode_on: 1`), `n_ctx=4096`, `n_threads=4`, prompt `"Describe the structure and biological function of hemoglobin in detail."`
+  * Measured: **50 tokens generated**, TTFT `71,324 ms`, duration `243,926 ms`, throughput `0.205 tok/s`, `1,427 MB` Total PSS / `1,527 MB` RSS (`1,093 MB` mmap), battery `37.7°C` (Thermal Status `0`).
+* **Interactive UI & Serve Live Report (Nov 9, 2026 — [assets/device_tests/live_device_test_report.json](assets/device_tests/live_device_test_report.json)):**
+  * AgentX Turn 1 (`241 tok` @ `8.6 t/s`), AgentX Turn 2 (`242 tok` @ `8.5 t/s`), AgentX Medical consult (`211 tok` @ `8.5 t/s`), AgentX Serve `GET /v1/models` 200 OK & Zero-Trust auth check passed.
+* **v1.1.1 Release Binary Verification (Nov 20, 2026):**
+  * Non-debuggable release APKs (`com.agentx`, `com.agentx.medical`, `com.agentx.admin`, `versionCode=4`, `versionName=1.1.1`) verified with `apksigner` (APK Signature Scheme v2), installed cleanly via `adb install -r`, and launched concurrently on `5eb1d795a3b4`.
 
 ---
 
-## Engineering & Security Highlights
-
-1. **Hardware-Backed Cryptographic Storage (`SecureCredentialStore`)**:
-   - Upgraded SharedPreferences storage to hardware-backed **AES-256-GCM** authenticated encryption using the Android Keystore.
-   - Prevents credential exposure in backups and device memory. Transparently migrates legacy plaintext keys.
-2. **Multimodal Local Vision Engine**:
-   - Native integration with `llama-clip` projector weights.
-   - Process image and text inputs jointly in both the client chat UI and through Ktor OpenAI server endpoints.
-3. **WebRTC P2P Direct DataChannel**:
-   - Zero-relay, lowest-latency UDP direct streaming between client and server devices across different networks using STUN/TURN candidate exchange.
-4. **Active Reverse Tunnel Engine**:
-   - Pure-Kotlin SSH reverse port-forwarding to Pinggy/Cloudflare, enabling remote server access without public IP or router configuration.
-5. **Hardened Manifest Boundaries**:
-   - Foreground server services explicitly secured with `android:exported="false"`.
-
----
-
-## Multi-Module Architecture
+## Multi-Module Structure
 
 ```text
-AgentX Suite
-├── :core      Shared domain, LlamaNativeBridge (JNI), SecureCredentialStore, GGUF Parser
-├── :app       AgentX assistant (dynamic model hub, multimodal chat, agents)
-├── :medical   AgentX Medical (clinical multi-agent runtime, validated calculators)
-└── :admin     AgentX Serve (OpenAI REST server, reverse tunnels, WebRTC broker)
+AgentX/
+├── :core      Native llama.cpp JNI bridge, GGUF parser, OTA verifier, RAG, Keystore crypto, STUN/UDP P2P
+├── :app       AgentX flagship assistant (local/cloud inference, multimodal chat, agents, tools)
+├── :medical   AgentX Medical (25-matrix clinical prompting, 14 calculators, drug/lab tools, OTA pack)
+└── :admin     AgentX Serve (Ktor CIO OpenAI server, JSch Pinggy tunnel, Room auth, web chat UI)
 ```
-
-For complete technical specifications, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
 ## Documentation Index
 
-- [Brand Guidelines](docs/BRAND_GUIDELINES.md) — Logo marks, color palette, typography, icon geometry, and asset specifications.
-- [Design System](docs/DESIGN_SYSTEM.md) — Reusable components, theme tokens, typography, and responsive layouts.
-- [Security Architecture](SECURITY.md) — Threat models, Keystore encryption, manifest boundaries, and clinical safeguards.
-- [Privacy Policy](PRIVACY_POLICY.md) — Local-first privacy architecture, zero-telemetry commitment, and permission justifications.
-- [Regulatory & Clinical Disclaimer](DISCLAIMER.md) — Non-diagnostic status, clinical validation protocols, and liability limits.
-- [Local GGUF Guide](docs/LOCAL_GGUF_GUIDE.md) — Local model deployment, quantization formats, and memory tuning.
-- [Networking & P2P Guide](docs/NETWORKING.md) — Embedded Ktor server, reverse tunneling, and WebRTC streaming.
-- [Changelog](CHANGELOG.md) — Comprehensive v1.1.0 release log.
-
----
-
-## Privacy & Data Sovereignty
-
-AgentX Suite is engineered on the principle that your intelligence belongs solely to you:
-- **Zero Telemetry:** No user analytics, no crash trackers, no advertising SDKs, and no background reporting.
-- **Local-First Execution:** Neural inference executes directly on physical device silicon via upstream `llama.cpp`.
-- **Encrypted Local Storage:** All keys and tokens are protected via AES-256-GCM backed by the **Android Keystore System**.
-- **Clinical Confidentiality:** Patient queries and medical calculations never leave your hardware.
-
-For detailed privacy guarantees, data retention rights, and permission justifications, please review our official [Privacy Policy](PRIVACY_POLICY.md).
+- [Architecture Specification](docs/ARCHITECTURE.md) — Module topology, native `llama.cpp` JNI lifecycle, and threading model.
+- [Implementation Status Matrix](docs/IMPLEMENTATION_STATUS.md) — Current feature-by-feature verified status (`v1.1.1`).
+- [Release Status](docs/RELEASE_STATUS.md) — Verified GitHub Release `v1.1.1` binaries, SHA-256 checksums, and CI status.
+- [Security Specification](SECURITY.md) (mirrored in [docs/SECURITY.md](docs/SECURITY.md)) — Threat model, Android Keystore AES-256-GCM, and honest residual risks.
+- [Privacy Policy](PRIVACY_POLICY.md) — Zero-telemetry stance, local-first storage, and manifest-verified permissions.
+- [Regulatory & Clinical Disclaimer](DISCLAIMER.md) — Non-diagnostic status, LLM limitations, and clinical judgment mandate.
+- [Networking & Tunneling Guide](docs/NETWORKING.md) — LAN Ktor server, Pinggy SSH reverse tunnel, Rendezvous, and experimental UDP P2P.
+- [Local GGUF & Vision Guide](docs/LOCAL_GGUF_GUIDE.md) — `.gguf` / `mmproj` deployment, memory limits, and hardware profiling.
+- [Brand Guidelines](docs/BRAND_GUIDELINES.md) & [Design System](docs/DESIGN_SYSTEM.md) — Neural-X icon specs, M3 colorways, and UI components.
+- [Development](docs/DEVELOPMENT.md), [Testing](docs/TESTING.md), [Contributing](CONTRIBUTING.md), & [Changelog](CHANGELOG.md).
 
 ---
 
 ## Building and Testing
 
 ### Prerequisites
-- Android Studio Ladybug or later
-- JDK 21
-- Android SDK Platform 34 (Build Tools 34.0.0)
-- CMake 3.22.1+ and NDK 26.1+
+- Android Studio Ladybug or newer
+- JDK 21 (Temurin / OpenJDK)
+- Android SDK Platform 35 (`compileSdk = 35`, `minSdk = 26`, Build Tools `34.0.0`+)
+- CMake `3.22.1` and Android NDK `27.0.12077973`
 
-### Build Commands
+### Commands
 
 ```bash
-# Execute unit tests across all 4 modules
+# Execute all unit tests across all 4 modules (45 test suites, 207 tests)
 ./gradlew testDebugUnitTest
 
-# Assemble debug APKs for all three applications
-./gradlew :app:assembleDebug :medical:assembleDebug :admin:assembleDebug
+# Assemble non-debuggable release APKs for all three applications
+./gradlew :app:assembleRelease :medical:assembleRelease :admin:assembleRelease
 ```
 
-Built APK outputs:
-- `app/build/outputs/apk/debug/app-debug.apk` (`AgentX-v1.1.0-debug.apk`)
-- `medical/build/outputs/apk/debug/medical-debug.apk` (`AgentX-Medical-v1.1.0-debug.apk`)
-- `admin/build/outputs/apk/debug/admin-debug.apk` (`AgentX-Serve-v1.1.0-debug.apk`)
+Release APK outputs:
+- `app/build/outputs/apk/release/app-release.apk` (`AgentX-v1.1.1.apk`)
+- `medical/build/outputs/apk/release/medical-release.apk` (`AgentX-Medical-v1.1.1.apk`)
+- `admin/build/outputs/apk/release/admin-release.apk` (`AgentX-Serve-v1.1.1.apk`)
 
 ---
 
 ## Medical Disclaimer
 
-**AgentX Medical is an educational and clinical decision-support development tool. It is not a certified medical device and does not provide formal medical diagnoses or replace licensed clinical judgement.** All clinical calculators are deterministic computational aids; clinicians must verify results against authoritative institutional protocols and clinical references.
+**AgentX Medical is an educational and clinical decision-support development tool. It is not a certified medical device and does not provide formal medical diagnoses or replace licensed clinical judgment.** All deterministic calculators include peer-reviewed literature citations, yet clinicians must independently verify outputs against authoritative institutional protocols. See [DISCLAIMER.md](DISCLAIMER.md).
 
 ---
 
 ## License
 
-This project is licensed under the Apache 2.0 License. Upstream `llama.cpp` components are licensed under the MIT License. See [LICENSE](LICENSE) for complete details.
+Licensed under the Apache 2.0 License ([LICENSE](LICENSE)). Upstream `llama.cpp` components are licensed under the MIT License ([NOTICE](NOTICE)).

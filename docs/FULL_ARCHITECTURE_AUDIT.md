@@ -1,4 +1,8 @@
-# AgentX Suite: Comprehensive Repository & Architecture Audit
+# AgentX Suite: Historical Pre-CMake Repository Audit (Superseded by v1.1.1)
+
+> **⚠️ HISTORICAL SNAPSHOT NOTICE (Reconciled 2026-11-27):**  
+> This document captures an **early pre-CMake/pre-v1.0.0 audit snapshot** (prior to `libagentx_llama.so` integration, Pinggy SSH tunneling, and Ktor CIO migration).  
+> All findings marked "Simulated native inference" or "ServerSocket" were resolved prior to `v1.1.1`. See [ARCHITECTURE.md](ARCHITECTURE.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), and [RELEASE_STATUS.md](RELEASE_STATUS.md) for current `v1.1.1` verified architecture and test status (45 suites / 207 tests). *(Note: MELD is not among the 14 deterministic calculators in `ToolRuntime.kt`; and port `8443` TLS is not mounted on Ktor CIO.)*
 
 > **Document Version:** 1.0.0  
 > **Repository:** `https://github.com/Sharmapank-j/agentX-suite`  

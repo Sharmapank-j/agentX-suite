@@ -1,96 +1,64 @@
-# AgentX Suite: Official Implementation Status Matrix
+# AgentX Suite: Verified Implementation Status Matrix (v1.1.1)
 
 > **Target Platform:** Android-first, offline-first, open-source AI ecosystem  
-> **Status Date:** November 2026  
-> **Head Git Commit:** `19cbd4c`  
+> **Audit Date:** November 27, 2026  
+> **Release Version:** `v1.1.1`  
 > **Classification Key:**
-> - 🟢 **Implemented & Tested**: Fully implemented in production code with passing unit/integration tests.
-> - 📱 **Verified on Physical Device**: Deployed and tested live on physical Android 13 hardware (`Redmi Note 11 Pro+ 5G`).
-> - 🟡 **Partially Implemented**: Working foundation exists, pending extended functionality or external service daemon.
-> - 🧪 **Experimental**: Working implementation under active iteration or optimization.
-> - 🔶 **Mock / Simulated**: Canned or heuristic implementation; scheduled for replacement with genuine native runtime.
-> - ⚪ **Planned**: Documented in architectural specification, awaiting implementation phase.
+> - 🟢 **Implemented & Unit-Tested**: Present in source and covered by passing JVM unit tests.
+> - 📱 **Verified on Physical Device**: Compiled and exercised on Android 13 hardware (`2201116PI` / `5eb1d795a3b4`).
+> - 🟡 **Partial / Residual Limitation**: Functional core exists with documented constraints or unmounted helpers.
 
 ---
 
-## 1. Feature Status Matrix by Module
+## 1. Shared Core Foundation (`:core`)
 
-### 1.1 Shared Core Foundation (`:core`)
-
-| Subsystem / Capability | Current Status | Notes & Evidence |
+| Subsystem / Capability | Verified Status | Codebase Evidence |
 |---|---|---|
-| `InferenceProvider` Interface | 🟢 Implemented & Tested | Common typed contracts (`generate`, `getModels`, `healthCheck`, `capabilities`). |
-| `ProviderRegistry` & Router | 🟢 Implemented & Tested | Validated in `ProviderRouterTest` (7 tests). Enforces zero-stream-mixing invariant. |
-| `GgufMetadataParser` | 🟢 Implemented & Tested | Real binary GGUF header inspection (`0x46554747`, formats v1-v3, tensor metadata). |
-| `OpenAiCompatibleProvider` | 🟢 Implemented & Tested | Universal Ktor HTTP/SSE streaming client for AgentX Serve, Ollama, LM Studio. |
-| Document Extraction (PDF, DOCX) | 🟡 Partially Implemented | Text parsing implemented; native OCR pipeline planned. |
-| Vector Retrieval Abstractions | ⚪ Planned | Room FTS5 operational; native `sqlite-vec` integration planned. |
+| Upstream `llama.cpp` C++ JNI Bridge | 📱 Verified on Physical Device | `core/src/main/cpp/llama_jni.cpp` + `LlamaCppNativeBridge.kt` (`libagentx_llama.so`, `arm64-v8a` & `x86_64`, `mtmd` vision enabled). |
+| `InferenceProvider` / `LLMProvider` & `ProviderRouter` | 🟢 Implemented & Unit-Tested | `InferenceEngine.kt`, `LLMProvider.kt`, `ProviderRouting.kt` (`ProviderRouterTest`, `InferenceEngineTest`). |
+| `DefaultInferenceScheduler` | 🟢 Implemented & Unit-Tested | `InferenceScheduler.kt` (`InferenceSchedulerTest`). |
+| `GgufMetadataParser` | 🟢 Implemented & Unit-Tested | Binary GGUF header inspection (`0x46554747`, v1–v3, tensor & KV metadata) in `GgufMetadataParserTest`. |
+| `OpenAiCompatibleProvider` | 🟢 Implemented & Unit-Tested | HTTP/SSE client (`OpenAiCompatibleProvider.kt`). |
+| `SecureCredentialStore` | 🟢 Implemented & Unit-Tested | Android Keystore AES-256-GCM encryption + JVM fallback (`SecureCredentialStoreTest`). |
+| `RagEngine` & `LongTermMemory` | 🟢 Implemented & Unit-Tested | In-memory chunking, lexical/vector search, profile/episodic memory (`RagAndToolSubsystemTest`, `LongTermMemoryTest`). |
+| `HttpMcpClient` & `McpServerRegistry` | 🟢 Implemented & Unit-Tested | `McpProtocol.kt`, `HttpMcpClient.kt` (`McpSubsystemTest`). |
+| OTA Verification & Component Registry | 🟢 Implemented & Unit-Tested | `OtaVerifier.kt`, `OtaComponentRegistry.kt`, `OtaUpdateManager.kt` (`OtaComponentSystemTest`). |
+| `StunClient`, `RendezvousService`, `P2PDataChannel` | 🟡 Partial (Experimental UDP) | RFC 5389/3489 STUN + `kvdb.io` pairing; `P2PDataChannel` streams raw UDP JSON packets without DTLS encryption. |
 
 ---
 
-### 1.2 AgentX General Personal Assistant (`:app`)
+## 2. AgentX Flagship Assistant (`:app`)
 
-| Subsystem / Capability | Current Status | Notes & Evidence |
+| Subsystem / Capability | Verified Status | Codebase Evidence |
 |---|---|---|
-| ChatGPT-Style Conversational UI | 📱 Verified on Physical Device | Jetpack Compose, Material 3, dark/light theme, clean minimal chat without UI clutter. |
-| "Did You Know?" Welcoming Insights | 📱 Verified on Physical Device | Rotating technical insights on app launch, auto-dismissing on user query. |
-| Multi-Agent Planning & Orchestration | 🟢 Implemented & Tested | `SupervisorAgent`, `PlanningAgent`, `Coder`, `Analyst`, `Researcher`. Backgrounded. |
-| Expanded Memory Budget (2.0 GB) | 📱 Verified on Physical Device | Bounded layer-streaming instance allocation up to 2048 MB RAM without OOM. |
-| Local GGUF Staging & Loading | 📱 Verified on Physical Device | Tested with `medimind-v2-q5_k_m` (1.05 GB) from device storage. |
-| Cloud Gemini Fallback | 🟢 Implemented & Tested | Graceful SSE failover if offline engine lacks capacity before token emission. |
-| Conversation Room Persistence | 🟢 Implemented & Tested | Independent `ConversationDatabase` preserves history across provider switches. |
-| Long-Term Profile / Episodic Memory | 🟡 Partially Implemented | Context sliding window active; long-term episodic retrieval planned. |
-| MCP (Model Context Protocol) Client | ⚪ Planned | Common contracts architected; integration scheduled for Phase 6. |
+| Material 3 Chat & History Drawer | 📱 Verified on Physical Device | Jetpack Compose `ChatScreen.kt`, `ChatViewModel.kt`, strict per-conversation isolation. |
+| Local `.gguf` Staging & `LlamaCppEngine` | 📱 Verified on Physical Device | `ModelFileManager.kt` (sanitized canonical path checks), `LlamaCppEngine.kt` + `mmproj` vision projector loading. |
+| Multi-Agent Orchestrator & Tool Runtime | 🟢 Implemented & Unit-Tested | `Orchestrator.kt`, `ToolRuntime.kt`, `Phase5ToolTests`, `Phase6MultiAgentTests`. |
+| Cloud Gemini Fallback & Gateway Client | 🟢 Implemented & Unit-Tested | `CloudInferenceEngine.kt`, `CloudModelConfigApiKeyTest`. |
+| Room Conversation & Memory DB | 🟢 Implemented & Unit-Tested | `AgentXDatabase.kt` (Room SQLite). |
 
 ---
 
-### 1.3 AgentX Medical CDS Assistant (`:medical`)
+## 3. AgentX Medical (`:medical`)
 
-| Subsystem / Capability | Current Status | Notes & Evidence |
+| Subsystem / Capability | Verified Status | Codebase Evidence |
 |---|---|---|
-| Clinical Assistant Interface | 📱 Verified on Physical Device | Dedicated clinical styling, caduceus branding, non-diagnostic safety notice. |
-| Clinical "Did You Know?" Insights | 📱 Verified on Physical Device | Rotating cardiology, nephrology, and hematology clinical insights. |
-| 14 Deterministic Clinical Calculators | 🟢 Implemented & Tested | Validated across 15 automated test cases in `ClinicalCalculatorsTest`. |
-| - eGFR (CKD-EPI 2021) | 🟢 Implemented & Tested | Race-free high-precision filtration rate calculation. |
-| - CHA2DS2-VASc Score | 🟢 Implemented & Tested | Monotonic stroke risk scaling (Score 7 = 11.2%, Score 8 = 12.5%, Score 9 = 15.2%). |
-| - HAS-BLED Score | 🟢 Implemented & Tested | Major bleeding risk stratification. |
-| - Anion Gap & Delta-Delta Ratio | 🟢 Implemented & Tested | Full $\Delta\text{AG}/\Delta\text{HCO}_3$ analysis for mixed HAGMA/NAGMA/alkalosis. |
-| - Corrected Calcium & Sodium | 🟢 Implemented & Tested | Albumin and hyperglycemia glucose adjustments. |
-| - Osmolality & Osmolar Gap | 🟢 Implemented & Tested | Screening for toxic alcohol ingestion. |
-| - QTc Bazett & Fridericia | 🟢 Implemented & Tested | QT interval prolongation risk calculation. |
-| - Wells DVT & PE Scores | 🟢 Implemented & Tested | Pre-test probability for thromboembolism. |
-| - CURB-65 Score | 🟢 Implemented & Tested | Pneumonia mortality triage. |
-| - MELD & APGAR Scores | 🟢 Implemented & Tested | Liver transplant priority & neonatal viability. |
-| - BMI & BSA (Mosteller) | 🟢 Implemented & Tested | Body mass index & surface area dosing. |
-| Drug Safety Auditor | 🟢 Implemented & Tested | Explicit safety warnings, non-exhaustive disclaimer, zero false reassurance. |
-| Strict Patient Privacy Controls | 🟢 Implemented & Tested | Local-only execution path, no patient PII in standard telemetry logs. |
-| Evidence-Based Medical RAG | 🟡 Partially Implemented | Guideline retrieval heuristics active; full textbook vector indexing planned. |
+| Clinical Consultation UI & Safety Banner | 📱 Verified on Physical Device | `ChatScreen.kt`, non-diagnostic clinical notices, responsive IME navigation. |
+| 25-Cell Style × Depth Matrix & Query Classifier | 🟢 Implemented & Unit-Tested | 21 `MedicalDiscipline`s, 20+ `MedicalQueryIntent`s, 3 `UrgencyLevel`s, 5 `ResponseStyle`s × 5 `AnswerDepth`s (`MedicalIntelligenceEngineTest`). |
+| **14 Deterministic Clinical Calculators** | 🟢 Implemented & Unit-Tested | `Cockcroft-Gault CrCl`, `eGFR (CKD-EPI 2021)`, `Anion Gap + Δ/Δ`, `Corrected Ca`, `CHA₂DS₂-VASc`, `HAS-BLED`, `Corrected Na`, `Serum Osmolality & Gap`, `QTc (Bazett/Fridericia)`, `Wells DVT`, `Wells PE`, `CURB-65`, `APGAR`, `BMI/BSA (Mosteller)` — each with peer-reviewed literature citations (`ClinicalCalculatorsTest`). |
+| `DrugSafetyChecker` & `LabInterpreter` | 🟢 Implemented & Unit-Tested | 20 interaction pairs + 10 black-box warnings + 25 lab intervals (`ClinicalCalculatorsTest`). |
+| Dynamic OTA Knowledge Hot-Reload | 🟢 Implemented & Unit-Tested | `DynamicMedicalKnowledgeManager.kt` (`DynamicMedicalKnowledgeTest`). |
+| `tool_patient_record` | 🟡 Partial / Placeholder | Returns offline HIPAA safeguard notice rather than querying an indexed patient document store. |
 
 ---
 
-### 1.4 AgentX Serve Inference Gateway (`:admin`)
+## 4. AgentX Serve (`:admin`)
 
-| Subsystem / Capability | Current Status | Notes & Evidence |
+| Subsystem / Capability | Verified Status | Codebase Evidence |
 |---|---|---|
-| Storage Access Framework Model Import | 📱 Verified on Physical Device | Scans and stages `.gguf` models directly from Android storage. |
-| Native Port Listeners (8080 & 8443) | 📱 Verified on Physical Device | Listens on port `8080` (HTTP) and `8443` (TLS) simultaneously. |
-| OpenAI-Compatible REST Endpoints | 📱 Verified on Physical Device | `GET /health`, `GET /v1/models`, `POST /v1/chat/completions`. |
-| Streaming Server-Sent Events (SSE) | 📱 Verified on Physical Device | Tested live from phone server at ~75 tokens/second. |
-| Room DB Auth & Session Persistence | 📱 Verified on Physical Device | `ApiKeyEntity`, `ClientSessionEntity`, `TrafficLogEntity` in `agentx_admin.db`. |
-| Zero-Trust Security Default | 📱 Verified on Physical Device | `isAuthEnforced = true` by default; returns 401 Unauthorized without valid key. |
-| Real Hardware Telemetry Monitoring | 📱 Verified on Physical Device | Measures live battery temperature (`36.7°C`), charging status, thermal state. |
-| Text-Only Diagnostic CLI Console | 📱 Verified on Physical Device | Interactive terminal tab for server status, model stats, and health queries. |
-| Remote Tunneling Integration | 🟡 Partially Implemented | Config manager active; external `cloudflared`/Tailscale daemon integration planned. |
-| True JNI `llama.cpp` Tensor Math | 🔶 Mock / Simulated | Current runtime uses Kotlin layer-streaming; native NDK build is planned. |
-
----
-
-## 2. Acceptance Criteria Verification Checklist
-
-| Master Acceptance Test | Verification Method | Status |
-|---|---|---|
-| **Test 1: Standalone Inference** | AgentX runs on physical device without internet connection; generates streaming response from local model budget. | ✅ **VERIFIED** |
-| **Test 2: Serve Hosting** | AgentX Serve hosts local GGUF model; accepts authenticated HTTP requests and streams SSE tokens over LAN/localhost. | ✅ **VERIFIED** |
-| **Test 3: Multi-Provider Routing** | ProviderRouter cleanly switches between Local, Serve, and Cloud providers without stream mixing or conversation loss. | ✅ **VERIFIED** |
-| **Test 4: Medical Independence** | AgentX Medical operates completely standalone, executing 14 deterministic calculators with verified reference test vectors. | ✅ **VERIFIED** |
-| **Test 5: Privacy Enforcement** | Offline mode prevents any remote fallback; API keys and sensitive health data never egress without explicit permission. | ✅ **VERIFIED** |
+| Native `llama.cpp` Serving Engine | 📱 Verified on Physical Device | `LocalModelServerEngine.kt` wraps `:core`'s `LlamaCppInferenceEngine` with configurable CPU threads (`max(1, cores - 1)` default). |
+| Ktor CIO OpenAI REST & SSE Server (`:8080`) | 📱 Verified on Physical Device | `KtorAgentXServer.kt`: `/health`, `/v1/models`, `/v1/models/load`, `/v1/models/unload`, `/v1/chat/completions`, `/asp/v1/profile`, `/ota/*`, `/`, `/chat`. |
+| Zero-Trust API Key Auth & Traffic Audit | 📱 Verified on Physical Device | `ClientManager.kt` + `AdminDatabase.kt`; rejects public WAN use of `ax-master-serve-key` (`AgentXServerServingTest`). |
+| Fail-Closed Unimplemented Endpoints | 🟢 Implemented & Unit-Tested | `/v1/embeddings` and `/v1/agents/execute` explicitly return HTTP `501 Not Implemented`. |
+| Embedded Pinggy SSH Reverse Tunnel | 📱 Verified on Physical Device | `TunnelManager.kt` (JSch port `443`/`22`, ephemeral RSA-2048 identity, window draining, 5s keep-alive). *(Cloudflare/Ngrok enum choices route through Pinggy SSH fallback unless `CUSTOM_RELAY` URL is given.)* |
+| Local TLS Listener (`:8443`) | 🟡 Partial / Unmounted | `LocalTlsManager.kt` computes an RSA-2048 fingerprint and `SSLContext` helper, but `KtorAgentXServer` serves HTTP on `:8080` only. |

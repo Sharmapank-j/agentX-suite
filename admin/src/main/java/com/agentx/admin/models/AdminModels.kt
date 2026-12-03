@@ -125,5 +125,16 @@ data class ServerTelemetry(
     val activeClientsCount: Int = 0,
     val lastError: String? = null,
     val tunnelUrl: String? = null,
-    val isTunnelActive: Boolean = false
+    val isTunnelActive: Boolean = false,
+    val flashAttentionEnabled: Boolean = true,
+    val kvQuantQ8Enabled: Boolean = true,
+    val gpuOffloadEnabled: Boolean = true,
+    val gpuLayers: Int = -1,
+    val gpuOffloadSupported: Boolean = false,
+    val minP: Float = 0.05f,
+    val contextLength: Int = 4096,
+    val lastTokensPerSec: Double = 0.0,
+    val lastKvCacheHitPct: Int = 0,
+    val lastTtftMs: Long = 0L,
+    val engineBanner: String = ""
 )

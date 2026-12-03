@@ -4,12 +4,17 @@ import android.content.Context
 import android.os.Environment
 import com.agentx.admin.models.LocalModelStatus
 import com.agentx.admin.models.LocalServerModel
+import com.agentx.core.inference.engine.InferenceRunStats
 import com.agentx.core.inference.engine.LlamaCppInferenceEngine
+import com.agentx.core.inference.gguf.GgufMetadataParser
 import com.agentx.core.inference.model.GenerationEvent
 import com.agentx.core.inference.model.GenerationRequest
 import com.agentx.core.inference.model.ModelInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,7 +40,39 @@ class LocalModelServerEngine(
     private var _cpuThreads: Int = (totalCpuCores - 1).coerceAtLeast(1)
     val cpuThreads: Int get() = _cpuThreads
 
-    private var inferenceEngine = LlamaCppInferenceEngine(nThreads = _cpuThreads)
+    @Volatile private var _flashAttentionEnabled: Boolean = true
+    val flashAttentionEnabled: Boolean get() = _flashAttentionEnabled
+
+    @Volatile private var _kvQuantQ8Enabled: Boolean = true
+    val kvQuantQ8Enabled: Boolean get() = _kvQuantQ8Enabled
+
+    @Volatile private var _gpuOffloadEnabled: Boolean = true
+    val gpuOffloadEnabled: Boolean get() = _gpuOffloadEnabled
+
+    @Volatile private var _gpuLayers: Int = -1
+    val gpuLayers: Int get() = _gpuLayers
+
+    @Volatile private var _defaultContextLength: Int = 4096
+    val defaultContextLength: Int get() = _defaultContextLength
+
+    @Volatile private var _defaultMinP: Float = 0.05f
+    val defaultMinP: Float get() = _defaultMinP
+
+    @Volatile private var _lastStats: InferenceRunStats = InferenceRunStats()
+    val lastStats: InferenceRunStats get() = _lastStats
+
+    private var inferenceEngine = buildEngine()
+
+    val engineBanner: String get() = inferenceEngine.engineBanner
+    val isGpuOffloadSupported: Boolean get() = inferenceEngine.isGpuOffloadSupported
+
+    private fun buildEngine(): LlamaCppInferenceEngine = LlamaCppInferenceEngine(
+        nThreads = _cpuThreads,
+        defaultContextLength = _defaultContextLength,
+        gpuLayers = if (_gpuOffloadEnabled) _gpuLayers else 0,
+        flashAttention = _flashAttentionEnabled,
+        kvQuantQ8 = _kvQuantQ8Enabled
+    )
 
     suspend fun setCpuThreads(threads: Int): Boolean = withContext(Dispatchers.IO) {
         val clamped = threads.coerceIn(1, totalCpuCores)
@@ -44,9 +81,40 @@ class LocalModelServerEngine(
         if (_activeModel.isLoaded && _activeModel.filePath != null) {
             loadModel(_activeModel.id)
         } else {
-            inferenceEngine = LlamaCppInferenceEngine(nThreads = _cpuThreads)
+            inferenceEngine = buildEngine()
             true
         }
+    }
+
+    suspend fun setEngineOptions(
+        flashAttention: Boolean = _flashAttentionEnabled,
+        kvQuantQ8: Boolean = _kvQuantQ8Enabled,
+        contextLength: Int = _defaultContextLength,
+        minP: Float = _defaultMinP,
+        gpuOffloadEnabled: Boolean = _gpuOffloadEnabled,
+        gpuLayers: Int = _gpuLayers
+    ): Boolean = withContext(Dispatchers.IO) {
+        val clampedCtx = contextLength.coerceIn(1024, 8192)
+        val clampedMinP = minP.coerceIn(0f, 0.5f)
+        val reloadNeeded = _flashAttentionEnabled != flashAttention ||
+            _kvQuantQ8Enabled != kvQuantQ8 ||
+            _defaultContextLength != clampedCtx ||
+            _gpuOffloadEnabled != gpuOffloadEnabled ||
+            _gpuLayers != gpuLayers
+        _flashAttentionEnabled = flashAttention
+        _kvQuantQ8Enabled = kvQuantQ8
+        _defaultContextLength = clampedCtx
+        _defaultMinP = clampedMinP
+        _gpuOffloadEnabled = gpuOffloadEnabled
+        _gpuLayers = gpuLayers
+        if (reloadNeeded) {
+            if (_activeModel.isLoaded && _activeModel.filePath != null) {
+                return@withContext loadModel(_activeModel.id)
+            } else {
+                inferenceEngine = buildEngine()
+            }
+        }
+        true
     }
 
     val curatedCatalog = listOf(
@@ -113,15 +181,42 @@ class LocalModelServerEngine(
     )
 
     private val _storageModels = mutableListOf<LocalServerModel>()
-    val storageModels: List<LocalServerModel> get() = _storageModels.toList()
+    val storageModels: List<LocalServerModel>
+        get() = synchronized(_storageModels) { _storageModels.toList() }
 
-    val allAvailableModels: List<LocalServerModel> get() = _storageModels + curatedCatalog
+    val allAvailableModels: List<LocalServerModel>
+        get() = (synchronized(_storageModels) { _storageModels.toList() } + curatedCatalog).map { model ->
+            if (_activeModel.isLoaded && model.id == _activeModel.id) {
+                model.copy(
+                    isLoaded = true,
+                    isServing = _status == LocalModelStatus.GENERATING,
+                    memoryFootprintMb = _activeModel.memoryFootprintMb
+                )
+            } else {
+                model.copy(isLoaded = false, isServing = false)
+            }
+        }
 
     private var _activeModel = curatedCatalog.first().copy(isLoaded = false, isServing = false)
     val activeModel: LocalServerModel get() = _activeModel
 
     private var _status = LocalModelStatus.NOT_LOADED
     val status: LocalModelStatus get() = _status
+
+    private val _activeModelFlow = MutableStateFlow(_activeModel)
+    val activeModelFlow: StateFlow<LocalServerModel> = _activeModelFlow.asStateFlow()
+
+    private val _statusFlow = MutableStateFlow(_status)
+    val statusFlow: StateFlow<LocalModelStatus> = _statusFlow.asStateFlow()
+
+    private val _storageModelsFlow = MutableStateFlow<List<LocalServerModel>>(emptyList())
+    val storageModelsFlow: StateFlow<List<LocalServerModel>> = _storageModelsFlow.asStateFlow()
+
+    private fun emitState() {
+        _activeModelFlow.value = _activeModel
+        _statusFlow.value = _status
+        _storageModelsFlow.value = synchronized(_storageModels) { _storageModels.toList() }
+    }
 
     fun registerStorageModel(
         name: String,
@@ -131,23 +226,33 @@ class LocalModelServerEngine(
         supportsVision: Boolean = false
     ): LocalServerModel {
         val sanitizedId = "storage_" + name.replace("[^a-zA-Z0-9._-]".toRegex(), "_")
-        val existing = _storageModels.find { it.id == sanitizedId || it.filePath == filePath }
-        if (existing != null) {
-            return existing
+        synchronized(_storageModels) {
+            val existing = _storageModels.find { it.id == sanitizedId || it.filePath == filePath }
+            if (existing != null) {
+                return existing
+            }
         }
 
-        val arch = detectArchitecture(name)
+        val meta = try {
+            val f = File(filePath)
+            if (f.exists() && f.isFile && f.canRead()) {
+                f.inputStream().use { GgufMetadataParser.parse(it) }.takeIf { it.isValid }
+            } else null
+        } catch (_: Exception) { null }
+
+        val arch = meta?.architecture?.takeIf { it.isNotBlank() && it != "unknown" } ?: detectArchitecture(name)
         val params = detectParameters(name, fileSizeBytes)
-        val quant = detectQuantization(name)
+        val quant = meta?.quantization?.takeIf { it.isNotBlank() && it != "Unknown" } ?: detectQuantization(name)
+        val ctxLen = meta?.contextLength?.coerceIn(512, 8192) ?: _defaultContextLength
         val ramMb = computeLayerStreamingRamMb(fileSizeBytes)
 
         val newModel = LocalServerModel(
             id = sanitizedId,
-            name = name.removeSuffix(".gguf"),
+            name = meta?.name?.takeIf { it.isNotBlank() && it != "GGUF Model" } ?: name.removeSuffix(".gguf"),
             architecture = arch,
             parameterCount = params,
             quantization = quant,
-            contextWindow = 4096,
+            contextWindow = ctxLen,
             memoryFootprintMb = ramMb,
             description = if (supportsVision) "Discovered multimodal vision model with paired projector." else "Discovered model file.",
             isLoaded = false,
@@ -158,15 +263,21 @@ class LocalModelServerEngine(
             mmprojPath = mmprojPath,
             supportsVision = supportsVision
         )
-        _storageModels.add(0, newModel)
+        synchronized(_storageModels) {
+            val again = _storageModels.find { it.id == sanitizedId || it.filePath == filePath }
+            if (again != null) return again
+            _storageModels.add(0, newModel)
+        }
+        emitState()
         return newModel
     }
 
     fun removeStorageModel(modelId: String): Boolean {
-        val removed = _storageModels.removeAll { it.id == modelId }
+        val removed = synchronized(_storageModels) { _storageModels.removeAll { it.id == modelId } }
         if (_activeModel.id == modelId) {
             _activeModel = curatedCatalog.first().copy(isLoaded = false, isServing = false)
         }
+        if (removed) emitState()
         return removed
     }
 
@@ -238,6 +349,7 @@ class LocalModelServerEngine(
         if (discovered.isNotEmpty() && (_activeModel.filePath == null || !_activeModel.isLoaded)) {
             _activeModel = discovered.first().copy(isLoaded = false, isServing = false)
         }
+        emitState()
 
         return discovered
     }
@@ -259,34 +371,48 @@ class LocalModelServerEngine(
               ?: return@withLock false
             val path = selected.filePath ?: return@withLock false
             _status = LocalModelStatus.LOADING
-            inferenceEngine = LlamaCppInferenceEngine(nThreads = _cpuThreads)
+            emitState()
+            inferenceEngine = buildEngine()
+            val targetCtx = minOf(selected.contextWindow, _defaultContextLength).coerceIn(512, 8192)
             val modelInfo = ModelInfo(
                 id = selected.id,
                 name = selected.name,
                 parameters = selected.parameterCount,
                 quantization = selected.quantization,
-                contextWindow = selected.contextWindow,
+                contextWindow = targetCtx,
                 memoryFootprintMb = selected.memoryFootprintMb,
                 isLocal = true,
                 providerId = "agentx_serve_local",
                 modelPath = path,
                 mmprojPath = selected.mmprojPath,
-                supportsVision = selected.supportsVision
+                supportsVision = selected.supportsVision,
+                flashAttention = _flashAttentionEnabled,
+                kvQuantQ8 = _kvQuantQ8Enabled,
+                gpuLayers = if (_gpuOffloadEnabled) _gpuLayers else 0
             )
             val result = inferenceEngine.loadModel(modelInfo)
             if (result.isFailure) {
                 _status = LocalModelStatus.NOT_LOADED
+                emitState()
                 return@withLock false
             }
+            val measuredMb = (inferenceEngine.loadedMemoryBytes / (1024L * 1024L))
             _activeModel = selected.copy(
                 isLoaded = true,
                 isServing = false,
+                memoryFootprintMb = if (measuredMb > 0L) measuredMb else selected.memoryFootprintMb,
                 mmprojPath = inferenceEngine.loadedModel?.mmprojPath ?: selected.mmprojPath,
                 supportsVision = inferenceEngine.loadedModel?.supportsVision ?: selected.supportsVision
             )
             _status = LocalModelStatus.LOADED
+            emitState()
             true
         }
+    }
+
+    suspend fun stopGeneration() {
+        isCancelled.set(true)
+        inferenceEngine.cancel("admin-console")
     }
 
     suspend fun unloadModel() = withContext(Dispatchers.IO) {
@@ -295,6 +421,7 @@ class LocalModelServerEngine(
             inferenceEngine.unloadModel()
             _activeModel = _activeModel.copy(isLoaded = false, isServing = false)
             _status = LocalModelStatus.NOT_LOADED
+            emitState()
         }
     }
 
@@ -303,7 +430,12 @@ class LocalModelServerEngine(
         systemPrompt: String? = null,
         temperature: Float = 0.7f,
         maxTokens: Int = 1024,
-        imageBase64: String? = null
+        imageBase64: String? = null,
+        topP: Float = 0.9f,
+        topK: Int = 40,
+        minP: Float = _defaultMinP,
+        repetitionPenalty: Float = 1.1f,
+        seed: Int = 0
     ): Flow<String> = flow {
         check(inferenceEngine.isModelLoaded) { "Load a local GGUF model before serving completions." }
         _status = LocalModelStatus.GENERATING
@@ -312,7 +444,12 @@ class LocalModelServerEngine(
                 GenerationRequest(
                     prompt = prompt,
                     systemPrompt = systemPrompt,
-                    temperature = temperature,
+                    temperature = temperature.coerceIn(0f, 2f),
+                    topP = topP.coerceIn(0.01f, 1.0f),
+                    topK = topK.coerceAtLeast(1),
+                    minP = minP.coerceIn(0f, 1.0f),
+                    repetitionPenalty = repetitionPenalty.coerceAtLeast(1.0f),
+                    seed = seed,
                     maxTokens = maxTokens.coerceIn(1, 8192),
                     imageBase64 = imageBase64
                 )
@@ -320,7 +457,16 @@ class LocalModelServerEngine(
                 when (event) {
                     is GenerationEvent.Token -> emit(event.text)
                     is GenerationEvent.Error -> throw IllegalStateException(event.message, event.cause)
-                    is GenerationEvent.Finished -> Unit
+                    is GenerationEvent.Finished -> {
+                        _lastStats = InferenceRunStats(
+                            promptTokens = event.promptTokens,
+                            cachedPromptTokens = event.cachedPromptTokens,
+                            prefillMs = event.prefillMs,
+                            decodeMs = event.decodeMs,
+                            generatedTokens = event.completionTokens,
+                            decodeTokensPerSecond = event.tokensPerSecond
+                        )
+                    }
                 }
             }
         } finally {
@@ -333,13 +479,44 @@ class LocalModelServerEngine(
         systemPrompt: String? = null,
         temperature: Float = 0.7f,
         maxTokens: Int = 1024,
-        imageBase64: String? = null
+        imageBase64: String? = null,
+        topP: Float = 0.9f,
+        topK: Int = 40,
+        minP: Float = _defaultMinP,
+        repetitionPenalty: Float = 1.1f,
+        seed: Int = 0
     ): String = withContext(Dispatchers.IO) {
         val sb = java.lang.StringBuilder()
-        generateCompletionStream(prompt, systemPrompt, temperature, maxTokens, imageBase64).collect { token ->
+        generateCompletionStream(
+            prompt = prompt,
+            systemPrompt = systemPrompt,
+            temperature = temperature,
+            maxTokens = maxTokens,
+            imageBase64 = imageBase64,
+            topP = topP,
+            topK = topK,
+            minP = minP,
+            repetitionPenalty = repetitionPenalty,
+            seed = seed
+        ).collect { token ->
             sb.append(token)
         }
         sb.toString()
+    }
+
+    private val embeddingCache = object : LinkedHashMap<String, FloatArray>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?): Boolean = size > 256
+    }
+
+    suspend fun computeEmbedding(text: String): FloatArray? {
+        synchronized(embeddingCache) {
+            embeddingCache[text]?.let { return it }
+        }
+        val vec = inferenceEngine.computeEmbedding(text) ?: return null
+        synchronized(embeddingCache) {
+            embeddingCache[text] = vec
+        }
+        return vec
     }
 
     companion object {

@@ -1,57 +1,39 @@
-# AgentX Suite — Local GGUF Model & Vision Projector Guide (v1.0.0)
+# AgentX Suite — Local GGUF Model & Vision Projector Guide (v1.1.1)
 
-**Engine:** `llama.cpp` (Upstream b4088 with `mtmd` Multimodal Projector Support)  
-**Execution Mode:** Pure On-Device NDK + JNI (CPU + optional GPU acceleration)  
-**Modules:** AgentX (`:app`), AgentX Medical (`:medical`), AgentX Serve (`:admin`)  
+**Engine:** Upstream `ggml-org/llama.cpp` (pinned commit `d38bea34227bbf9069d62fdc239c98ab6e05435a` with `mtmd` enabled)  
+**Execution Mode:** On-Device C++ NDK (`27.0.12077973`) + JNI (`libagentx_llama.so`), CPU-first (`LLAMA_LOAD_MODE_MMAP`)  
+**Modules:** AgentX (`:app`), AgentX Medical (`:medical`), AgentX Serve (`:admin`)
 
 ---
 
-## 1. Supported Model Families & Architectures
+## 1. Compatible Model Formats & Memory Sizing
 
-The AgentX native inference bridge (`libagentx_llama.so`) executes any GGUF model compatible with standard `llama.cpp`:
+`libagentx_llama.so` runs quantized `.gguf` models supported by the pinned `llama.cpp` revision. Choose parameter sizes compatible with your device's available free RAM:
 
-| Model Architecture | Recommended Size | Recommended Quantization | Memory Required | Best Use Case |
+| Example Family | Size | Recommended Quantization | Approx. File Size | Target Device RAM |
 | :--- | :--- | :--- | :--- | :--- |
-| **Llama 3.2** | 1B / 3B | `Q4_K_M` | 1.1 GB – 2.4 GB | General everyday reasoning, chat, offline code generation |
-| **Qwen 2.5** | 1.5B / 3B / 7B | `Q4_K_M` / `Q4_0` | 1.2 GB – 4.5 GB | Multilingual conversations, structured JSON parsing |
-| **SmolLM2** | 360M / 1.7B | `Q4_K_M` | 450 MB – 1.3 GB | Ultra-low RAM budget devices (3GB–4GB RAM phones) |
-| **Gemma 2** | 2B | `Q4_K_M` | 1.8 GB | Mathematical explanations, creative synthesis |
-| **BioMistral** | 7B | `Q4_K_M` | 4.8 GB | Medical domain knowledge, pharmacology reference |
-| **Moondream2 / MiniCPM-V** | 1.5B – 3B | `Q4_K_M` + `mmproj` | 1.8 GB – 3.2 GB | **Multimodal Vision**: Offline image reasoning, document OCR |
+| **SmolLM2** | 360M / 1.7B | `Q4_K_M` | ~0.27 – 1.1 GB | 4 GB+ RAM phones |
+| **DeepSeek-R1-Distill** | 1.5B | `Q4_K_M` | ~1.1 GB | 6 GB+ RAM phones |
+| **Llama 3.2** | 1B / 3B | `Q4_K_M` | ~0.7 – 2.0 GB | 6 GB+ RAM phones |
+| **Qwen 2.5** | 1.5B / 3B | `Q4_K_M` | ~1.1 – 2.1 GB | 6 GB+ RAM phones |
+| **Medimind-v2** *(verified)* | ~1.5B–2B class | `Q5_K_M` | ~1.05 GB | Tested on 6 GB/8 GB Android 13 |
+| **Moondream2 / MiniCPM-V** | 1.5B – 3B | `Q4_K_M` + `mmproj` | ~1.8 – 3.0 GB | 6 GB–8 GB+ RAM (multimodal vision) |
 
 ---
 
-## 2. Multimodal Local Vision Engine Setup
+## 2. Multimodal Local Vision Setup (`mmproj`)
 
-Starting in **v1.0.0**, AgentX supports offline visual understanding directly on mobile devices without sending images to the cloud:
+In `:app` and `:admin`, `LlamaCppEngine` / `LocalModelServerEngine` supports local multimodal vision via `mtmd` (`nativeLoadVisionProjector`, `nativeGenerateMultimodal`):
 
-1. **Obtain the Language Model GGUF**:
-   Download a vision-capable language model (e.g. `moondream2-text-model-q4_k.gguf` or `llama-3.2-11b-vision-instruct-q4_k_m.gguf`).
-2. **Obtain the Matching Multimodal Projector**:
-   Download the matching `mmproj-*.gguf` file (e.g. `mmproj-moondream2-f16.gguf`).
-3. **Directory Placement**:
-   Place both files into the same folder on your device:
-   - `/sdcard/Download/`
-   - or `/sdcard/Documents/models/`
-   AgentX's storage scanner automatically matches language weights with projector weights by filename pattern and binds them together in the Model Hub.
-4. **Verification**:
-   When loaded, the model card displays the **📷 Vision Capable** badge, and the chat screen enables the image attachment button.
+1. Place your `.gguf` model weights and matching `mmproj-*.gguf` projector file in the same directory (`/sdcard/Download/`, `/sdcard/Documents/`, or app-staged `models/`).
+2. During load, the engine auto-detects any sibling `.gguf` file containing `"mmproj"` in its filename (or uses an explicitly configured `mmprojPath`).
+3. When `supportsVision == true`, image payloads (`imageBase64`) are processed locally through `nativeGenerateMultimodal`. *(AgentX Medical's `LlamaCppEngine` currently focuses on text-only clinical consultations.)*
 
 ---
 
-## 3. Safe Model Hot-Swapping & Memory Management
+## 3. Safe Loading, Threading & Resource Management
 
-Mobile operating systems enforce strict per-application memory limits. To prevent Out-Of-Memory (OOM) crashes:
-- **Single-Flight Mutex**: Model loading and unloading operations run within a strict coroutine mutex.
-- **Explicit Context Deallocation**: When switching models, the previous native `llama_context` and `llama_model` pointers are explicitly freed via `llama_free()` and `llama_free_model()` before new weights are loaded into RAM.
-- **RAM Safety Bar**: The dynamic RAM gauge in the Models tab warns when memory exceeds 80% and offers an immediate **1-Tap Unload** button.
-
----
-
-## 4. Hardware Profiling & On-Device Benchmarking
-
-AgentX includes a built-in hardware profiler measuring real-time mobile SoC performance:
-- **Time-To-First-Token (TTFT)**: Prompt ingestion latency measured in milliseconds.
-- **Throughput**: Sustained tokens per second (`tok/s`).
-- **RAM Delta**: Exact memory footprint difference before and after model allocation.
-- **Thermal Status**: Monitored continuously via `HardwareProfiler` to alert when device throttling occurs.
+- **Mutex-Guarded Lifecycle:** `loadModel` and `unloadModel` run under a coroutine `Mutex`, cancelling active generation and freeing `llama_context`, `llama_model`, and `mtmd_context` handles before allocating new weights.
+- **CPU Thread Control:** AgentX Serve (`LocalModelServerEngine`) defaults to `max(1, availableProcessors - 1)` threads and exposes a live processor thread selector; `:app` clamps to `1..min(8, cores)` and `:medical` clamps to `1..4` threads.
+- **Canonical Staging Paths (`ModelFileManager`):** Imported SAF files sanitize both `modelId` and `fileName` (`[^a-zA-Z0-9._-]`) and enforce canonical sandbox prefix checks before staging or deletion.
+- **Hardware Telemetry (`HardwareProfiler`):** Reads `/proc/meminfo` (`MemTotal`, `MemAvailable`), `/proc/self/statm` RSS, and `BatteryManager.EXTRA_TEMPERATURE` (throttling flagged at `>= 42.0°C`).

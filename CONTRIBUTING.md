@@ -1,51 +1,52 @@
 # Contributing to AgentX Suite
 
-We welcome contributions to the **AgentX Suite** (`AgentX`, `AgentX Medical`, and `AgentX Serve`)! Whether you are fixing bugs, implementing new clinical tools, enhancing local LLM performance, or optimizing Compose animations, your help is appreciated.
+We welcome contributions to the **AgentX Suite** (`:core`, `:app`, `:medical`, and `:admin`)! Whether you are fixing bugs, adding deterministic clinical tools, hardening local `llama.cpp` inference, or improving Jetpack Compose UI, your contributions are appreciated.
 
 ---
 
-## 🏛️ Architecture Principles
+## Architecture & Evidence-Based Principles
 
 1. **Local-First & Privacy Preserving**:
-   - Always prioritize offline on-device computation via GGUF and llama.cpp JNI.
-   - Never log, leak, or transmit user data or patient clinical information without explicit user consent.
+   - Prioritize offline on-device computation via GGUF and `llama_jni.cpp` (`LlamaCppNativeBridge`).
+   - Never log, leak, or transmit user data, API keys, or patient clinical information without explicit user consent.
 2. **Defensive Stability & Null Safety**:
-   - The native C++ bridge must strictly check pointers and catch JNI exceptions (`env->ExceptionCheck()`).
+   - Native C++ JNI code must validate pointers/handles, check JNI exceptions, and honor atomic cancellation flags cleanly.
    - Coroutine cancellations must never crash the ART VM.
-3. **Deterministic Tool Computations**:
-   - Never allow LLMs to approximate clinical scores or mathematical equations. Always route calculations through deterministic Kotlin tools in `ClinicalToolExecutor`.
-4. **Clean Multi-Agent Boundaries**:
-   - Maintain clear separation between Planning (`HeuristicTaskPlanner`), Execution (`ClinicalAgentExecutor`), and Aggregation (`ClinicalResultAggregator`).
+3. **Deterministic & Evidence-Based Clinical Tooling**:
+   - Never rely on LLMs for arithmetic or clinical risk scoring. Route medical calculations through deterministic Kotlin tools in `com.agentx.medical.core.agent.tools.ClinicalToolExecutor` with peer-reviewed literature references and explicit disclaimers.
+4. **Honest Reporting & Clean Multi-Agent Boundaries**:
+   - Maintain clear separation between Planning, Execution, and Aggregation (`Orchestrator.kt` / `AgentFramework.kt`).
+   - Never mark a feature or benchmark complete in documentation without verified source/test/device evidence.
 
 ---
 
-## 🛠️ Development Setup
+## Development Setup
 
 1. **Prerequisites**:
    - Android Studio Ladybug / Meerkat (or newer)
-   - JDK 17 or JDK 21 (Eclipse Adoptium recommended)
-   - Android SDK 35 (Android 15)
-   - Android NDK 26+ and CMake 3.22.1+
+   - JDK 21 (Eclipse Temurin / OpenJDK recommended)
+   - Android SDK 35 (`compileSdk = 35`, `minSdk = 26`)
+   - Android NDK `27.0.12077973` and CMake `3.22.1`
 
 2. **Clone & Build**:
    ```bash
    git clone https://github.com/Sharmapank-j/agentX-suite.git
    cd agentX-suite
-   ./gradlew assembleDebug
+   ./gradlew assembleRelease
    ```
 
-3. **Run Unit Tests**:
+3. **Run Full Unit Test Suite**:
    ```bash
-   ./gradlew :app:testDebugUnitTest
+   ./gradlew testDebugUnitTest
    ```
-   *All 97 unit tests must pass before submitting a pull request.*
+   *All 207 unit tests across all 45 test suites (`:core`, `:app`, `:medical`, `:admin`) must pass before submitting a pull request.*
 
 ---
 
-## 📋 Pull Request Guidelines
+## Pull Request Guidelines
 
-1. Fork the repository and create a feature branch (`git checkout -b feature/amazing-feature`).
-2. Adhere to Kotlin Official Style Guide and Jetpack Compose best practices.
-3. Ensure no memory leaks or ANRs on large GGUF model files.
-4. Add unit tests for any new agents, tools, or view models.
-5. Submit your PR with a clear description and testing evidence.
+1. Fork the repository and create a feature branch (`git checkout -b feature/your-change`).
+2. Adhere to Kotlin Official Style Guide and Material 3 Jetpack Compose best practices.
+3. Ensure safe native resource cleanup (`nativeFree`, wake-lock release, no memory leaks).
+4. Add or update unit tests for any new tools, calculators, providers, security rules, or ViewModels.
+5. Keep documentation synchronized with actual verified code behavior and test results.

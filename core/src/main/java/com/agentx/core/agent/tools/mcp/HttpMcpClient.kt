@@ -43,37 +43,92 @@ class HttpMcpClient(
     override val isConnected: Boolean
         get() = _isConnected
 
+    @Volatile
+    private var negotiatedProtocolVersion: String = McpProtocolConstants.LATEST_PROTOCOL_VERSION
+    override val protocolVersion: String
+        get() = negotiatedProtocolVersion
+
+    @Volatile
+    private var remoteServerVersion: String = "1.0.0"
+    override val serverVersion: String
+        get() = remoteServerVersion
+
+    @Volatile
+    private var mcpSessionId: String? = null
+
     override suspend fun initialize(): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val initParams = buildJsonObject {
-                put("protocolVersion", "2024-11-05")
-                put("capabilities", buildJsonObject {
-                    put("tools", buildJsonObject {})
-                    put("resources", buildJsonObject {})
-                    put("prompts", buildJsonObject {})
-                })
-                put("clientInfo", buildJsonObject {
-                    put("name", "AgentX-Client")
-                    put("version", "1.4.0")
-                })
+        var lastError: Throwable? = null
+        for (candidateVersion in McpProtocolConstants.SUPPORTED_PROTOCOL_VERSIONS) {
+            try {
+                val initParams = buildJsonObject {
+                    put("protocolVersion", candidateVersion)
+                    put("capabilities", buildJsonObject {
+                        put("tools", buildJsonObject { put("listChanged", true) })
+                        put("resources", buildJsonObject { put("subscribe", false); put("listChanged", true) })
+                        put("prompts", buildJsonObject { put("listChanged", true) })
+                    })
+                    put("clientInfo", buildJsonObject {
+                        put("name", "AgentX-Client")
+                        put("version", "1.5.0")
+                    })
+                }
+
+                val request = McpRequest(
+                    id = UUID.randomUUID().toString(),
+                    method = "initialize",
+                    params = initParams
+                )
+
+                val response = sendRpcRequest(request)
+                if (response.error != null) {
+                    lastError = Exception("MCP initialize failed: ${response.error.message} (code ${response.error.code})")
+                    continue
+                }
+
+                val resObj = response.result?.jsonObject
+                negotiatedProtocolVersion = resObj?.get("protocolVersion")?.jsonPrimitive?.contentOrNull
+                    ?: candidateVersion
+                remoteServerVersion = resObj?.get("serverInfo")?.jsonObject
+                    ?.get("version")?.jsonPrimitive?.contentOrNull
+                    ?: remoteServerVersion
+
+                // Complete MCP handshake with notifications/initialized
+                runCatching {
+                    sendNotification(McpNotification(method = "notifications/initialized"))
+                }
+
+                _isConnected = true
+                return@withContext Result.success(Unit)
+            } catch (e: Exception) {
+                lastError = e
+                // Only retry version downgrade when server returned an HTTP/RPC protocol rejection; fail fast on socket errors
+                if (e is java.io.IOException && e.message?.contains("HTTP") != true) {
+                    break
+                }
             }
+        }
+        _isConnected = false
+        Result.failure(lastError ?: Exception("Failed to initialize MCP server"))
+    }
 
-            val request = McpRequest(
-                id = UUID.randomUUID().toString(),
-                method = "initialize",
-                params = initParams
+    override suspend fun ping(): Result<Long> = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        try {
+            val response = sendRpcRequest(
+                McpRequest(
+                    id = UUID.randomUUID().toString(),
+                    method = "ping",
+                    params = buildJsonObject {}
+                )
             )
-
-            val response = sendRpcRequest(request)
+            val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             if (response.error != null) {
-                _isConnected = false
-                Result.failure(Exception("MCP initialize failed: ${response.error.message} (code ${response.error.code})"))
+                Result.failure(Exception("MCP ping error: ${response.error.message}"))
             } else {
                 _isConnected = true
-                Result.success(Unit)
+                Result.success(elapsed)
             }
         } catch (e: Exception) {
-            _isConnected = false
             Result.failure(e)
         }
     }
@@ -232,8 +287,69 @@ class HttpMcpClient(
         }
     }
 
+    suspend fun listPrompts(): List<McpPrompt> = withContext(Dispatchers.IO) {
+        val request = McpRequest(
+            id = UUID.randomUUID().toString(),
+            method = "prompts/list",
+            params = buildJsonObject {}
+        )
+        try {
+            val response = sendRpcRequest(request)
+            val promptsArray = response.result?.jsonObject?.get("prompts")?.jsonArray ?: return@withContext emptyList()
+            promptsArray.mapNotNull { element ->
+                try {
+                    val obj = element.jsonObject
+                    val args = obj["arguments"]?.jsonArray?.mapNotNull { argEl ->
+                        val aObj = argEl.jsonObject
+                        val argName = aObj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        McpPromptArgument(
+                            name = argName,
+                            description = aObj["description"]?.jsonPrimitive?.contentOrNull,
+                            required = aObj["required"]?.jsonPrimitive?.contentOrNull?.toBoolean() ?: false
+                        )
+                    } ?: emptyList()
+                    McpPrompt(
+                        name = obj["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
+                        description = obj["description"]?.jsonPrimitive?.contentOrNull,
+                        arguments = args
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     override suspend fun disconnect() {
         _isConnected = false
+        mcpSessionId = null
+    }
+
+    private fun sendNotification(notification: McpNotification) {
+        val url = URL(endpointUrl)
+        val conn = url.openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("Accept", "application/json, text/event-stream")
+            mcpSessionId?.let { conn.setRequestProperty("Mcp-Session-Id", it) }
+            if (!authToken.isNullOrBlank()) {
+                conn.setRequestProperty("Authorization", "Bearer $authToken")
+            }
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
+            conn.doOutput = true
+            val body = json.encodeToString(notification)
+            conn.outputStream.use { os ->
+                os.write(body.toByteArray(Charsets.UTF_8))
+                os.flush()
+            }
+            conn.responseCode
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun sendRpcRequest(request: McpRequest): McpResponse {
@@ -242,7 +358,8 @@ class HttpMcpClient(
         try {
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("Accept", "application/json, text/event-stream")
+            mcpSessionId?.let { conn.setRequestProperty("Mcp-Session-Id", it) }
             if (!authToken.isNullOrBlank()) {
                 conn.setRequestProperty("Authorization", "Bearer $authToken")
             }
@@ -257,14 +374,33 @@ class HttpMcpClient(
                 os.flush()
             }
 
+            conn.getHeaderField("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let {
+                mcpSessionId = it
+            }
+
             val statusCode = conn.responseCode
             val inputStream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
-            val responseText = BufferedReader(InputStreamReader(inputStream ?: conn.inputStream)).use { it.readText() }
+            val rawText = BufferedReader(InputStreamReader(inputStream ?: conn.inputStream)).use { it.readText() }
+            if (statusCode >= 400 && rawText.isBlank()) {
+                throw java.io.IOException("HTTP $statusCode from MCP endpoint $endpointUrl")
+            }
 
-            return json.decodeFromString<McpResponse>(responseText)
+            val jsonPayload = extractJsonFromPossiblySse(rawText)
+            return json.decodeFromString<McpResponse>(jsonPayload)
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun extractJsonFromPossiblySse(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{")) return trimmed
+        // Streamable HTTP MCP servers may return text/event-stream with data: lines
+        val dataLines = trimmed.lines()
+            .filter { it.startsWith("data:") }
+            .map { it.removePrefix("data:").trim() }
+            .filter { it.startsWith("{") }
+        return dataLines.lastOrNull() ?: trimmed
     }
 
     private fun parseSchemaParameters(schema: JsonObject?): List<ToolParameter> {

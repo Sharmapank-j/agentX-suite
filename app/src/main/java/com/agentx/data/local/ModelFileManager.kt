@@ -59,8 +59,14 @@ class ModelFileManager(private val context: Context) {
         fileName: String,
         totalBytes: Long
     ): Flow<StagingProgress> = flow {
-        val sanitizedName = fileName.replace("[^a-zA-Z0-9._-]".toRegex(), "_")
-        val destinationFile = File(modelsDir, "${modelId}_$sanitizedName")
+        val sanitizedId = modelId.replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifBlank { "model" }
+        val sanitizedName = fileName.replace("[^a-zA-Z0-9._-]".toRegex(), "_").ifBlank { "weights.gguf" }
+        val destinationFile = File(modelsDir, "${sanitizedId}_$sanitizedName")
+        val modelsPrefix = modelsDir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        if (!destinationFile.canonicalPath.startsWith(modelsPrefix)) {
+            emit(StagingProgress.Error("Invalid destination path outside models sandbox."))
+            return@flow
+        }
 
         try {
             context.contentResolver.openInputStream(sourceUri)?.use { inputStream ->
@@ -104,7 +110,8 @@ class ModelFileManager(private val context: Context) {
     suspend fun deleteStagedFile(filePath: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val file = File(filePath)
-            if (file.exists() && file.canonicalPath.startsWith(modelsDir.canonicalPath)) {
+            val modelsPrefix = modelsDir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+            if (file.exists() && file.isFile && file.canonicalPath.startsWith(modelsPrefix)) {
                 file.delete()
             } else {
                 false

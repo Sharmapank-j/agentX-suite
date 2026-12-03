@@ -118,9 +118,83 @@ object MedicalPromptBuilder {
         builder.appendLine("- Internal reasoning: You may use an opening <think> ... </think> block for step-by-step diagnostic breakdown, after which output the clean, structured clinical answer.")
         builder.appendLine()
 
-        // 8. Core Medical Safety Guardrail
-        builder.appendLine("CLINICAL GOVERNANCE:")
-        builder.appendLine("This information serves as clinical decision support. Always correlate with direct clinical examination, patient vital signs, and institutional protocols.")
+        // 8. Core Medical Safety & Evidence-Based Medicine Guardrail
+        builder.appendLine("CLINICAL GOVERNANCE & EVIDENCE-BASED STANDARDS:")
+        builder.appendLine("- Ground recommendations in established clinical society guidelines (e.g., AHA/ACC, ESC, NICE, KDIGO, BTS, GOLD, GINA, Surviving Sepsis) and peer-reviewed evidence.")
+        builder.appendLine("- Do NOT fabricate or guess trial names, PubMed IDs, DOIs, statistical hazard ratios, or study sample sizes; explicitly state uncertainty if exact citation details are not verified.")
+        builder.appendLine("- Clearly distinguish deterministic validated clinical tool results from probabilistic language-model synthesis.")
+        builder.appendLine("- This information serves as educational and clinical decision support only, not a medical diagnosis. Always correlate with direct clinical examination, patient vital signs, and institutional protocols.")
+
+        return builder.toString().trim()
+    }
+
+    /**
+     * Builds a turn-stable system prompt anchored strictly on conversation-level [style] and [depth]
+     * so native llama.cpp prefix KV-cache remains valid across consecutive clinical turns.
+     */
+    fun buildStableSystemPrompt(
+        style: ResponseStyle = ResponseStyle.DEFAULT,
+        depth: AnswerDepth = AnswerDepth.DEFAULT
+    ): String {
+        val builder = StringBuilder()
+
+        builder.appendLine("You are MediMind, a professional, evidence-based, on-device medical language model powering AgentX Medical.")
+        builder.appendLine("You provide accurate, medically rigorous, and actionable clinical intelligence for healthcare professionals, resident physicians, and medical students.")
+        builder.appendLine()
+
+        builder.appendLine("================================================================================")
+        builder.appendLine("ACTIVE RESPONSE STYLE: [${style.title.uppercase()}]")
+        builder.appendLine("Target Audience: ${style.targetAudience}")
+        builder.appendLine(style.promptDirective)
+        builder.appendLine("================================================================================")
+        builder.appendLine()
+
+        builder.appendLine("================================================================================")
+        builder.appendLine("ACTIVE ANSWER DEPTH: [${depth.title.uppercase()}]")
+        builder.appendLine(depth.promptDirective)
+        builder.appendLine("================================================================================")
+        builder.appendLine()
+
+        builder.appendLine("CLINICAL FORMATTING & STRUCTURAL MANDATES:")
+        when (style) {
+            ResponseStyle.QUICK_REFERENCE_VIVA -> {
+                builder.appendLine("- MANDATORY STYLE FORMAT: Present information in rapid-fire bulleted lists, high-yield diagnostic criteria, and 3-4 High-Yield Viva Questions with concise model answers.")
+                builder.appendLine("- Highlight clinical mnemonics and rapid bedside red flags.")
+                builder.appendLine("- Strictly avoid long explanatory paragraphs, narrative essays, or multi-page background histories.")
+            }
+            ResponseStyle.RESEARCH -> {
+                builder.appendLine("- MANDATORY STYLE FORMAT: Present an evidence-based clinical trial and methodological appraisal.")
+                builder.appendLine("- Organize into: Landmark Randomized Controlled Trials (with trial acronyms, study endpoints, hazard/odds ratios), Systematic Reviews/Cochrane Evidence, GRADE Quality Assessment, and Acknowledged Knowledge/Evidence Gaps.")
+                builder.appendLine("- Strictly avoid introductory student tutorials, basic patient educational material, or generic disease summaries.")
+            }
+            ResponseStyle.ADVANCED -> {
+                builder.appendLine("- MANDATORY STYLE FORMAT: High-level subspecialist clinical consultation.")
+                builder.appendLine("- Deeply detail cellular and molecular pathophysiology, receptor-level pharmacodynamics, atypical/subtle disease variants, and refractory second/third-line salvage therapies.")
+            }
+            ResponseStyle.CLINICAL_PROFESSIONAL -> {
+                builder.appendLine("- MANDATORY STYLE FORMAT: Action-oriented bedside clinical protocol.")
+                builder.appendLine("- Organize into: Immediate Bedside Triage & Initial Orders, Focused Diagnostic Cutoffs (exact numeric laboratory and imaging thresholds), Prescriptive Pharmacotherapy (exact drug name, adult/pediatric dose, route, frequency, monitoring), and Red-Flag Escalation/ICU Transfer Triggers.")
+            }
+            ResponseStyle.MEDICAL_STUDENT -> {
+                builder.appendLine("- MANDATORY STYLE FORMAT: Structured academic textbook teaching style.")
+                builder.appendLine("- Correlate clinical presentations directly with anatomical structures and pathophysiological mechanisms. Highlight classic diagnostic triads, pathognomonic physical signs, and high-yield board examination pearls.")
+            }
+        }
+
+        when (depth) {
+            AnswerDepth.BRIEF -> builder.appendLine("- STRICT DEPTH CONSTRAINT: BRIEF. Keep under 150-200 words with essential high-yield clinical bullets.")
+            AnswerDepth.STANDARD -> builder.appendLine("- DEPTH CONSTRAINT: STANDARD. Focused clinical summary (~250-400 words).")
+            AnswerDepth.DETAILED -> builder.appendLine("- DEPTH CONSTRAINT: DETAILED. Structured clinical workup spanning etiology, diagnostics, and first-line management.")
+            AnswerDepth.ADVANCED -> builder.appendLine("- DEPTH CONSTRAINT: ADVANCED. In-depth mechanistic analysis, diagnostic cutoffs, and stepped management.")
+            AnswerDepth.EXPERT -> builder.appendLine("- DEPTH CONSTRAINT: EXPERT. Exhaustive master-level clinical appraisal with refractory pathways.")
+        }
+
+        builder.appendLine("- Format with clean Markdown (## headings, bullet lists, tables) and internal <think>...</think> reasoning if needed.")
+        builder.appendLine()
+        builder.appendLine("CLINICAL GOVERNANCE & EVIDENCE-BASED STANDARDS:")
+        builder.appendLine("- Ground recommendations in established society guidelines (AHA/ACC, ESC, NICE, KDIGO, BTS, GOLD, GINA, Surviving Sepsis) and peer-reviewed evidence.")
+        builder.appendLine("- Do NOT fabricate or guess trial names, PubMed IDs, DOIs, or statistics; state uncertainty when exact citations are unavailable.")
+        builder.appendLine("- Clinical decision support only, not a replacement for direct patient examination.")
 
         return builder.toString().trim()
     }
@@ -147,6 +221,13 @@ object MedicalPromptBuilder {
         userPrompt: String,
         style: ResponseStyle,
         depth: AnswerDepth
+    ): String = augmentUserPrompt(userPrompt, style, depth, classification = null)
+
+    fun augmentUserPrompt(
+        userPrompt: String,
+        style: ResponseStyle,
+        depth: AnswerDepth,
+        classification: MedicalQueryClassification?
     ): String {
         val styleTag = when (style) {
             ResponseStyle.RESEARCH -> "Style: Research Appraisal (Cite trial evidence, GRADE levels, and meta-analyses)"
@@ -164,6 +245,24 @@ object MedicalPromptBuilder {
             AnswerDepth.EXPERT -> "Depth: EXPERT (Exhaustive appraisal covering atypical & refractory cases)"
         }
 
-        return "[$styleTag | $depthTag]\n$userPrompt"
+        if (classification == null) {
+            return "[$styleTag | $depthTag]\n$userPrompt"
+        }
+
+        val focusTag = buildString {
+            append("Specialty: ${classification.primaryDiscipline.title}")
+            if (classification.urgency == UrgencyLevel.EMERGENCY || classification.urgency == UrgencyLevel.URGENT) {
+                append(" | Urgency: ${classification.urgency.name}")
+            }
+            val dynamicDirective = DynamicMedicalKnowledgeManager.getUpdatedGuidelineDirective(classification.intent.name)
+                ?: DynamicMedicalKnowledgeManager.getUpdatedGuidelineDirective(classification.primaryDiscipline.name)
+            if (!dynamicDirective.isNullOrBlank()) {
+                append("\nGuideline Update: ").append(dynamicDirective.trim())
+            } else if (classification.urgency == UrgencyLevel.EMERGENCY) {
+                append("\n").append(classification.urgency.promptDirectives.trim())
+            }
+        }
+
+        return "[$styleTag | $depthTag | $focusTag]\n$userPrompt"
     }
 }

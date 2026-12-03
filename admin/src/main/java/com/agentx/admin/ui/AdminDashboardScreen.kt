@@ -16,15 +16,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -39,9 +42,6 @@ import com.agentx.admin.ui.theme.ServerSurface
 import com.agentx.admin.ui.theme.ServerTextPrimary
 import com.agentx.admin.ui.theme.ServerTextSecondary
 import com.agentx.admin.ui.theme.ServerVoid
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +60,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.ListAlt
@@ -68,6 +70,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -91,6 +94,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,7 +112,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -143,6 +149,14 @@ fun AdminDashboardScreen(
     var newKeyClientName by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
     var portInput by remember(state.selectedPort) { mutableStateOf(state.selectedPort.toString()) }
+    var isHeroExpanded by remember { mutableStateOf(true) }
+    val isCompactHeight = LocalConfiguration.current.screenHeightDp < 580
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showHeroDetails = state.telemetry.isRunning &&
+        isHeroExpanded &&
+        !isCompactHeight &&
+        !isImeVisible &&
+        state.selectedTab != 1
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -218,11 +232,14 @@ fun AdminDashboardScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Master Server Banner Card with Pulsing Beacon
+            // Master Server Banner Card (collapses automatically when typing, in CLI Console, or in Landscape)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(
+                        horizontal = if (isCompactHeight || isImeVisible) 16.dp else 20.dp,
+                        vertical = if (showHeroDetails) 10.dp else 6.dp
+                    )
                     .animateContentSize(),
                 colors = CardDefaults.cardColors(
                     containerColor = if (state.telemetry.isRunning) ServerGlassElevated else ServerSurface
@@ -231,11 +248,11 @@ fun AdminDashboardScreen(
                     1.dp,
                     if (state.telemetry.isRunning) MatrixGreenBright.copy(alpha = beaconAlpha) else ServerBorder
                 ),
-                shape = RoundedCornerShape(22.dp)
+                shape = RoundedCornerShape(if (showHeroDetails) 22.dp else 16.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(if (showHeroDetails) 18.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -244,16 +261,16 @@ fun AdminDashboardScreen(
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 if (state.telemetry.isRunning) "SERVER ONLINE • ${state.servingMode.label}" else "SERVER STOPPED",
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontSize = 17.sp,
+                                fontSize = if (showHeroDetails) 17.sp else 14.sp,
                                 color = if (state.telemetry.isRunning) MatrixGreenBright else ServerTextSecondary
                             )
-                            if (state.telemetry.isRunning && globalUrl != null) {
+                            if (state.telemetry.isRunning && globalUrl != null && showHeroDetails) {
                                 Text(
                                     "🌍 Universal Serving Active (Any Network / 4G / 5G / Wi-Fi)",
                                     fontSize = 12.sp,
@@ -262,11 +279,28 @@ fun AdminDashboardScreen(
                                 )
                             }
                             Text(
-                                if (state.telemetry.isRunning) serverUrl else "Tap Start to host endpoints",
+                                if (state.telemetry.isRunning) {
+                                    if (showHeroDetails) serverUrl else "$serverUrl • ${state.activeLocalModel?.name ?: "No Model"} • ${state.cpuThreads}/${state.totalCpuCores}T"
+                                } else {
+                                    "Tap Start to host endpoints"
+                                },
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 color = if (state.telemetry.isRunning) MatrixGreenBright.copy(alpha = 0.85f) else ServerTextSecondary
                             )
+                        }
+
+                        if (state.telemetry.isRunning && !isCompactHeight && !isImeVisible && state.selectedTab != 1) {
+                            IconButton(
+                                onClick = { isHeroExpanded = !isHeroExpanded },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isHeroExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (isHeroExpanded) "Collapse Server Header" else "Expand Server Header",
+                                    tint = ServerTextSecondary
+                                )
+                            }
                         }
 
                         Button(
@@ -275,19 +309,22 @@ fun AdminDashboardScreen(
                                 containerColor = if (state.telemetry.isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                             ),
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                            contentPadding = PaddingValues(
+                                horizontal = if (showHeroDetails) 18.dp else 12.dp,
+                                vertical = if (showHeroDetails) 10.dp else 6.dp
+                            )
                         ) {
                             Icon(
                                 if (state.telemetry.isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (state.telemetry.isRunning) "Stop" else "Start", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(if (state.telemetry.isRunning) "Stop" else "Start", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    if (state.telemetry.isRunning) {
+                    if (showHeroDetails) {
                         // SECTION A: Global Public WAN (Universal Serving)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -557,7 +594,12 @@ fun AdminDashboardScreen(
                         },
                         onScanStorage = { viewModel.scanDeviceStorage(context) },
                         onRemoveStorageModel = { viewModel.removeStorageModel(it) },
-                        onThreadsChange = { viewModel.setCpuThreads(it) }
+                        onThreadsChange = { viewModel.setCpuThreads(it) },
+                        onUpdateEngineOptions = { fa, kvQ8, ctxLen, minP, gpuOn, gpuLayers ->
+                            viewModel.updateEngineOptions(fa, kvQ8, ctxLen, minP, gpuOn, gpuLayers)
+                        },
+                        onRunSelfTest = { viewModel.runLocalModelTest() },
+                        onStopSelfTest = { viewModel.stopLocalModelTest() }
                     )
                     1 -> CliConsoleTab(
                         cliHistory = state.cliHistory,
@@ -598,6 +640,7 @@ fun AdminDashboardScreen(
                     8 -> QuickstartTab(
                         serverUrl = serverUrl,
                         tunnelUrl = state.tunnelConfig.publicUrl,
+                        activeModelId = state.activeLocalModel?.id ?: "default",
                         apiKeys = state.apiKeys,
                         pairingCode = state.pairingCode,
                         qrBitmap = state.qrBitmap,
@@ -657,8 +700,12 @@ private fun LocalModelsTab(
     onPickModelFromStorage: () -> Unit,
     onScanStorage: () -> Unit,
     onRemoveStorageModel: (String) -> Unit,
-    onThreadsChange: (Int) -> Unit
+    onThreadsChange: (Int) -> Unit,
+    onUpdateEngineOptions: (flashAttention: Boolean, kvQuantQ8: Boolean, contextLength: Int, minP: Float, gpuOffload: Boolean, gpuLayers: Int) -> Unit = { _, _, _, _, _, _ -> },
+    onRunSelfTest: () -> Unit = {},
+    onStopSelfTest: () -> Unit = {}
 ) {
+    val tabContext = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -718,7 +765,9 @@ private fun LocalModelsTab(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ServingMode.values().forEach { mode ->
@@ -730,9 +779,11 @@ private fun LocalModelsTab(
                                     when (mode) {
                                         ServingMode.LOCAL_MODEL -> "Local GGUF (llama.cpp)"
                                         ServingMode.CLOUD_GATEWAY -> "Cloud Gemini"
-                                        ServingMode.HYBRID -> "Hybrid"
+                                        ServingMode.HYBRID -> "Hybrid Auto"
                                     },
                                     fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     fontWeight = if (state.servingMode == mode) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
@@ -747,6 +798,12 @@ private fun LocalModelsTab(
             totalCores = state.totalCpuCores,
             allocatedThreads = state.cpuThreads,
             onThreadsChange = onThreadsChange
+        )
+
+        // Section 2b: llama.cpp Engine Optimization & Telemetry Card
+        EngineOptimizationCard(
+            telemetry = state.telemetry,
+            onUpdateEngineOptions = onUpdateEngineOptions
         )
 
         // Section 3: Active Local Model Card
@@ -840,8 +897,21 @@ private fun LocalModelsTab(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (state.isGeneratingTest) {
+                            Button(
+                                onClick = onStopSelfTest,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            ) {
+                                Text("Stop Benchmark", fontSize = 12.sp)
+                            }
+                        } else if (state.localModelStatus == LocalModelStatus.LOADED) {
+                            OutlinedButton(onClick = onRunSelfTest) {
+                                Text("Run Benchmark", fontSize = 12.sp)
+                            }
+                        }
                         if (state.localModelStatus == LocalModelStatus.LOADED) {
                             OutlinedButton(onClick = onUnloadModel) {
                                 Text("Unload From RAM", fontSize = 12.sp)
@@ -849,6 +919,26 @@ private fun LocalModelsTab(
                         } else {
                             Button(onClick = { onLoadModel(model.id) }) {
                                 Text("Reload Model", fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    if (!state.testResponse.isNullOrBlank() || state.isGeneratingTest) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val benchStats = buildString {
+                                    append(state.testStatus ?: "IDLE")
+                                    if (state.testTtftMs > 0L) append(" • TTFT: ${state.testTtftMs}ms")
+                                    if (state.testTokensPerSecond > 0.0) append(" • ${String.format("%.1f", state.testTokensPerSecond)} t/s")
+                                    if (state.testTokenCount > 0) append(" • ${state.testTokenCount} tok")
+                                }
+                                Text(benchStats, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MatrixGreenBright)
+                                Text(state.testResponse.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 6)
                             }
                         }
                     }
@@ -878,6 +968,25 @@ private fun LocalModelsTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline
                         )
+                    }
+                }
+
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && !android.os.Environment.isExternalStorageManager()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                tabContext.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        android.net.Uri.parse("package:${tabContext.packageName}")
+                                    )
+                                )
+                            } catch (_: Exception) {}
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Grant All Files Access to Scan Downloads", fontSize = 12.sp)
                     }
                 }
 
@@ -1255,6 +1364,204 @@ private fun ProcessorPerformanceCard(
 }
 
 @Composable
+private fun EngineOptimizationCard(
+    telemetry: com.agentx.admin.models.ServerTelemetry,
+    onUpdateEngineOptions: (flashAttention: Boolean, kvQuantQ8: Boolean, contextLength: Int, minP: Float, gpuOffload: Boolean, gpuLayers: Int) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, tint = MatrixGreenBright)
+                    Column {
+                        Text(
+                            "Native LLM Engine Optimization",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            telemetry.engineBanner.ifBlank { "llama.cpp ARM64 NEON / KleidiAI" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+                if (telemetry.lastTokensPerSec > 0.0 || telemetry.lastKvCacheHitPct > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MatrixGreenBright.copy(alpha = 0.15f)
+                    ) {
+                        Text(
+                            text = buildString {
+                                if (telemetry.lastTokensPerSec > 0.0) {
+                                    append("${String.format("%.1f", telemetry.lastTokensPerSec)} t/s")
+                                }
+                                if (telemetry.lastKvCacheHitPct > 0) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append("KV ${telemetry.lastKvCacheHitPct}%")
+                                }
+                            },
+                            color = MatrixGreenBright,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Flash Attention", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("Speeds prompt prefill with automatic F16 fallback", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
+                Switch(
+                    checked = telemetry.flashAttentionEnabled,
+                    onCheckedChange = { fa ->
+                        onUpdateEngineOptions(fa, telemetry.kvQuantQ8Enabled, telemetry.contextLength, telemetry.minP, telemetry.gpuOffloadEnabled, telemetry.gpuLayers)
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Q8_0 KV Cache Quantization", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("~50% smaller KV memory for larger client context", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
+                Switch(
+                    checked = telemetry.kvQuantQ8Enabled,
+                    onCheckedChange = { kv ->
+                        onUpdateEngineOptions(telemetry.flashAttentionEnabled, kv, telemetry.contextLength, telemetry.minP, telemetry.gpuOffloadEnabled, telemetry.gpuLayers)
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("OpenCL GPU Offload", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (telemetry.gpuOffloadSupported) "Offload model layers to Adreno GPU (auto-fallback to CPU)"
+                        else "OpenCL GPU unavailable on current runtime",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(
+                    checked = telemetry.gpuOffloadEnabled,
+                    onCheckedChange = { gpuOn ->
+                        onUpdateEngineOptions(telemetry.flashAttentionEnabled, telemetry.kvQuantQ8Enabled, telemetry.contextLength, telemetry.minP, gpuOn, telemetry.gpuLayers)
+                    }
+                )
+            }
+
+            if (telemetry.gpuOffloadEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "GPU Offload Layers (${if (telemetry.gpuLayers < 0) "Auto (All)" else telemetry.gpuLayers.toString()})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(-1 to "Auto", 16 to "16L", 24 to "24L", 32 to "32L").forEach { (layers, label) ->
+                            FilterChip(
+                                selected = telemetry.gpuLayers == layers,
+                                onClick = {
+                                    onUpdateEngineOptions(telemetry.flashAttentionEnabled, telemetry.kvQuantQ8Enabled, telemetry.contextLength, telemetry.minP, true, layers)
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Serving Context Window (${telemetry.contextLength} tokens)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(2048, 4096, 6144, 8192).forEach { ctxSize ->
+                        FilterChip(
+                            selected = telemetry.contextLength == ctxSize,
+                            onClick = {
+                                onUpdateEngineOptions(telemetry.flashAttentionEnabled, telemetry.kvQuantQ8Enabled, ctxSize, telemetry.minP, telemetry.gpuOffloadEnabled, telemetry.gpuLayers)
+                            },
+                            label = { Text("${ctxSize / 1024}K") }
+                        )
+                    }
+                }
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Default Min-P Sampling Cutoff", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        String.format("%.2f", telemetry.minP),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MatrixGreenBright
+                    )
+                }
+                Slider(
+                    value = telemetry.minP,
+                    onValueChange = { mp ->
+                        onUpdateEngineOptions(telemetry.flashAttentionEnabled, telemetry.kvQuantQ8Enabled, telemetry.contextLength, mp, telemetry.gpuOffloadEnabled, telemetry.gpuLayers)
+                    },
+                    valueRange = 0f..0.25f,
+                    steps = 4,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MatrixGreenBright,
+                        activeTrackColor = MatrixGreenBright
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CliConsoleTab(
     cliHistory: List<CliEntry>,
     isExecuting: Boolean,
@@ -1325,9 +1632,11 @@ private fun CliConsoleTab(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Quick Command Chips
+                // Quick Command Chips (horizontally scrollable so all commands stay reachable)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val quickCommands = listOf("stats", "device", "llm", "bench", "tunnel", "models", "help")
@@ -2075,6 +2384,7 @@ private fun TrafficLogsTab(logs: List<TrafficLog>) {
 private fun QuickstartTab(
     serverUrl: String,
     tunnelUrl: String? = null,
+    activeModelId: String = "default",
     apiKeys: List<ApiKeyRecord>,
     pairingCode: String = "",
     qrBitmap: android.graphics.Bitmap? = null,
@@ -2134,7 +2444,7 @@ client = OpenAI(
 
 # Works directly with the on-device llama.cpp native engine
 response = client.chat.completions.create(
-    model="llama-3.2-3b",
+    model="$activeModelId",
     messages=[{"role": "user", "content": "Explain asynchronous programming in Kotlin."}]
 )
 print(response.choices[0].message.content)
@@ -2151,7 +2461,7 @@ client = OpenAI(
 )
 
 response = client.chat.completions.create(
-    model="llama-3.2-3b",
+    model="$activeModelId",
     messages=[{"role": "user", "content": "Hello from outside my home network!"}]
 )
 print(response.choices[0].message.content)

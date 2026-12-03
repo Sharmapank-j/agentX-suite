@@ -1,6 +1,7 @@
 package com.agentx.core.context
 
 import com.agentx.core.memory.MemoryEntry
+import com.agentx.core.memory.ThreeTierMemorySnapshot
 import kotlin.math.max
 
 /**
@@ -58,14 +59,17 @@ object ContextAttentionManager {
     }
 
     /**
-     * Constructs a prioritized attention prompt that fits strictly within the specified token budget.
+     * Constructs a prioritized attention prompt that fits strictly within the specified token budget,
+     * preserving distinct perspectives for Instant (current chat results), Recent (usable capabilities
+     * and context), and Remote (not usable at present) memories alongside legacy [userProfileMemories].
      */
     fun buildOptimizedPrompt(
         systemPrompt: String?,
         userProfileMemories: List<MemoryEntry> = emptyList(),
         history: List<ContextMessage>,
         currentPrompt: String,
-        budget: AttentionBudget = AttentionBudget()
+        budget: AttentionBudget = AttentionBudget(),
+        threeTierSnapshot: ThreeTierMemorySnapshot? = null
     ): OptimizedContext {
         val totalAvailable = budget.maxInputTokens
         var remainingBudget = totalAvailable
@@ -80,24 +84,53 @@ object ContextAttentionManager {
         val currentTokens = estimateTokens(cleanCurrent) + 8
         remainingBudget -= currentTokens
 
-        // 3. Layer 2: Long-Term Memory & Profile Facts (High Attention)
+        // 3. Layer 2: Multi-Perspective Memory Allocation
         val selectedMemories = mutableListOf<MemoryEntry>()
-        val memorySb = StringBuilder()
-        if (userProfileMemories.isNotEmpty() && remainingBudget > 120) {
-            // Sort by importance descending
-            val sortedMemories = userProfileMemories
-                .sortedWith(compareByDescending<MemoryEntry> { it.isPinned }.thenByDescending { it.importance })
+        val instantSb = StringBuilder()
+        val recentSb = StringBuilder()
+        val remoteSb = StringBuilder()
+        val legacyMemorySb = StringBuilder()
 
-            for (mem in sortedMemories) {
-                val memLine = "- ${mem.content.trim()}\n"
-                val memTokens = estimateTokens(memLine) + 2
-                if (remainingBudget - memTokens > 150) { // Keep buffer for recent dialogue
+        fun appendTier(entries: List<MemoryEntry>, sb: StringBuilder, minReserveForHistory: Int, formatLine: (MemoryEntry) -> String) {
+            if (entries.isEmpty() || remainingBudget <= minReserveForHistory) return
+            val sorted = entries.sortedWith(
+                compareByDescending<MemoryEntry> { it.isPinned }.thenByDescending { it.importance }
+            )
+            for (mem in sorted) {
+                if (selectedMemories.any { it.id == mem.id }) continue
+                val line = formatLine(mem)
+                val lineTokens = estimateTokens(line) + 2
+                if (remainingBudget - lineTokens > minReserveForHistory) {
                     selectedMemories.add(mem)
-                    memorySb.append(memLine)
-                    remainingBudget -= memTokens
+                    sb.append(line)
+                    remainingBudget -= lineTokens
                 } else {
                     break
                 }
+            }
+        }
+
+        if (threeTierSnapshot != null) {
+            // Tier 1 (INSTANT): Useful conclusions/outputs of *this* chat get top memory priority
+            appendTier(threeTierSnapshot.instantMemories, instantSb, 160) { mem ->
+                "- ${mem.content.trim()}\n"
+            }
+            // Tier 2 (RECENT): Active capabilities, tools, profile facts, and workflow skills usable now
+            appendTier(
+                threeTierSnapshot.recentCapabilities + userProfileMemories,
+                recentSb,
+                140
+            ) { mem ->
+                "- ${mem.content.trim()}\n"
+            }
+            // Tier 3 (REMOTE): Standby/offline/gated context NOT usable at present (boundary perspective only)
+            appendTier(threeTierSnapshot.remoteStandbyMemories.take(3), remoteSb, 120) { mem ->
+                val reason = mem.unavailabilityReason?.takeIf { it.isNotBlank() } ?: "Unavailable in current session"
+                "- ${mem.content.trim()} [Not usable at present: $reason]\n"
+            }
+        } else {
+            appendTier(userProfileMemories, legacyMemorySb, 150) { mem ->
+                "- ${mem.content.trim()}\n"
             }
         }
 
@@ -140,10 +173,22 @@ object ContextAttentionManager {
             promptBuilder.append(cleanSystem).append("\n\n")
         }
 
-        // Injected Long-Term Memory
-        if (memorySb.isNotEmpty()) {
+        // Distinct 3-Tier Memory Perspectives (or legacy block)
+        if (instantSb.isNotEmpty()) {
+            promptBuilder.append("### Instant Memory (Current Chat Useful Results):\n")
+            promptBuilder.append(instantSb.toString().trim()).append("\n\n")
+        }
+        if (recentSb.isNotEmpty()) {
+            promptBuilder.append("### Recent Memory (Active Capabilities & Context Usable Now):\n")
+            promptBuilder.append(recentSb.toString().trim()).append("\n\n")
+        }
+        if (remoteSb.isNotEmpty()) {
+            promptBuilder.append("### Remote Memory (Offline / Not Usable At Present — Reference Only):\n")
+            promptBuilder.append(remoteSb.toString().trim()).append("\n\n")
+        }
+        if (legacyMemorySb.isNotEmpty()) {
             promptBuilder.append("### Relevant User Memory & Profile:\n")
-            promptBuilder.append(memorySb.toString().trim()).append("\n\n")
+            promptBuilder.append(legacyMemorySb.toString().trim()).append("\n\n")
         }
 
         // Compressed History Note

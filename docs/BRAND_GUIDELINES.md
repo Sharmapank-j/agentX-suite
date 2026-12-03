@@ -1,8 +1,8 @@
-# AgentX Suite — Brand Identity & Design Guidelines (v1.0.0)
+# AgentX Suite — Brand Identity & Design Guidelines (v1.1.1)
 
 **Author:** Principal Brand Identity Designer & Product Architect  
-**Version:** 1.0.0 (Production)  
-**Date:** 2026-11-10  
+**Version:** 1.1.1 (Production)  
+**Date:** 2026-11-27  
 
 ---
 

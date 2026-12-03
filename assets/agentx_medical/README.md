@@ -1,15 +1,15 @@
 # AgentX Medical App Assets
 
-**Package:** `com.agentx.medical`  
+**Package:** `com.agentx.medical` *(debug: `com.agentx.medical.debug`)*  
 **Module:** `:medical`  
-**Role:** Medical education and clinical-support development app.
+**Role:** Medical education and clinical decision-support application.
 
-This directory contains branding assets and may contain historical APK artifacts.
+This directory contains branding assets for AgentX Medical.
 
-**Important:** The historical `v1.0.0` APK predates the inference safety repair. Local generation is disabled until a genuine shared GGUF runtime is integrated. Medical calculators and clinical logic require independent reference-based validation; this project is not a validated medical device.
+**Version & Clinical Status (v1.1.1):** Historical `v1.0.0-debug` references predate the v1.1.x release series. Current `v1.1.1` release builds (`AgentX-Medical-v1.1.1.apk`) include upstream `llama.cpp` offline inference via `:core`, 14 deterministic literature-cited clinical calculators (`ClinicalToolExecutor`), `DrugSafetyChecker`, `LabInterpreter`, dynamic 5×5 Style × Depth prompting, and OTA guideline updates.
 
-Do not use generated content as a substitute for clinical judgement, institutional protocols, or verified references.
+**Regulatory Notice:** AgentX Medical is not a cleared medical device. Do not use generated content as a substitute for licensed clinical judgment, institutional protocols, or verified primary references.
 
-## Branding assets
-- `ic_launcher_foreground.xml` — clinical cross / EKG vector.
-- `ic_launcher_background.xml` — dark teal background vector.
+## Branding Assets
+- `ic_launcher_foreground.xml` — Clinical cross / Neural-X foreground vector.
+- `ic_launcher_background.xml` — Clinical teal background vector.

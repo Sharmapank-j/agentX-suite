@@ -58,6 +58,23 @@ interface ConversationDao {
 
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversationById(id: String)
+
+    @Query("""
+        SELECT DISTINCT c.* FROM conversations c
+        LEFT JOIN messages m ON c.id = m.conversation_id
+        WHERE c.title LIKE '%' || :query || '%' OR m.content LIKE '%' || :query || '%'
+        ORDER BY c.is_pinned DESC, c.updated_at DESC
+    """)
+    fun searchConversations(query: String): Flow<List<ConversationEntity>>
+
+    @Query("UPDATE conversations SET is_pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: String, pinned: Boolean)
+
+    @Query("UPDATE conversations SET is_archived = :archived WHERE id = :id")
+    suspend fun setArchived(id: String, archived: Boolean)
+
+    @Query("UPDATE conversations SET folder_name = :folderName WHERE id = :id")
+    suspend fun setFolder(id: String, folderName: String?)
 }
 
 @Dao
@@ -164,6 +181,9 @@ interface MemoryDao {
     @Query("SELECT * FROM memories WHERE is_archived = 0 ORDER BY updated_at DESC")
     fun getActiveMemories(): Flow<List<MemoryEntity>>
 
+    @Query("SELECT * FROM memories WHERE is_archived = 0 ORDER BY updated_at DESC")
+    suspend fun getAllActiveMemoriesList(): List<MemoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMemory(memory: MemoryEntity)
 
@@ -172,4 +192,7 @@ interface MemoryDao {
 
     @Query("DELETE FROM memories WHERE id = :id")
     suspend fun deleteMemory(id: String)
+
+    @Query("DELETE FROM memories")
+    suspend fun clearAllMemories()
 }

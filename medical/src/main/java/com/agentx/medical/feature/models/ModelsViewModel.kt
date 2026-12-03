@@ -131,12 +131,15 @@ class ModelsViewModel(
         ramStatusFlow
     ) { models, (staging, download), (used, available, notification), (specs, recs), ramStatus ->
         val active = models.firstOrNull { it.isActive } ?: models.firstOrNull()
+        val discoveredBytes = models.filter { !it.filePath.isNullOrBlank() }
+            .distinctBy { it.filePath }
+            .sumOf { it.sizeBytes }
         ModelsUiState(
             models = models,
             activeModel = active,
             stagingState = staging,
             downloadState = download,
-            storageUsedBytes = used,
+            storageUsedBytes = maxOf(used, discoveredBytes),
             storageAvailableBytes = available,
             notificationMessage = notification,
             curatedModels = HuggingFaceDownloader.CURATED_MODELS,
@@ -201,6 +204,21 @@ class ModelsViewModel(
         }
     }
 
+    fun refreshStorageIfPermitted() {
+        val hasAccess = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.os.Environment.isExternalStorageManager()
+        } else true
+        if (!hasAccess || _isScanningStorage.value) return
+        viewModelScope.launch {
+            val existing = uiState.value.models
+            if (existing.none { !it.filePath.isNullOrBlank() }) {
+                _isScanningStorage.value = true
+                scanAndRegisterLocalModels()
+                _isScanningStorage.value = false
+            }
+        }
+    }
+
     fun setFilter(filter: String) {
         _activeFilter.value = filter
     }
@@ -229,16 +247,7 @@ class ModelsViewModel(
             if (inferenceEngine != null) {
                 try {
                     _notification.value = "Loading ${model.name} into RAM..."
-                    inferenceEngine.loadModel(
-                        ModelConfig(
-                            modelId = model.id,
-                            modelPath = model.filePath,
-                            contextLength = model.contextLength.coerceIn(512, 3840),
-                            threads = model.threads.coerceIn(1, 4),
-                            temperature = model.temperature,
-                            topP = model.topP
-                        )
-                    )
+                    inferenceEngine.loadModel(buildModelConfig(model))
                     val status = inferenceEngine.getModelStatus()
                     val memMb = status.memoryUsageBytes / (1024 * 1024)
                     _isLoadedInRam.value = (status.state == ModelLifecycleState.LOADED)
@@ -311,34 +320,22 @@ class ModelsViewModel(
                             modelRepository.setActiveModel(newModel.id)
                             if (inferenceEngine != null) {
                                 try {
-                                    inferenceEngine.loadModel(
-                                        ModelConfig(
-                                            modelId = newModel.id,
-                                            modelPath = newModel.filePath,
-                                            contextLength = newModel.contextLength.coerceIn(512, 3840),
-                                            threads = newModel.threads.coerceIn(1, 4),
-                                            temperature = newModel.temperature,
-                                            topP = newModel.topP
-                                        )
-                                    )
+                                    inferenceEngine.loadModel(buildModelConfig(newModel))
                                     syncRuntimeStatus()
                                 } catch (_: Exception) {}
                             }
                         }
-                    } else if (existing.isActive && inferenceEngine != null && inferenceEngine.getModelStatus().state != ModelLifecycleState.LOADED) {
-                        try {
-                            inferenceEngine.loadModel(
-                                ModelConfig(
-                                    modelId = existing.id,
-                                    modelPath = existing.filePath,
-                                    contextLength = existing.contextLength.coerceIn(512, 3840),
-                                    threads = existing.threads.coerceIn(1, 4),
-                                    temperature = existing.temperature,
-                                    topP = existing.topP
-                                )
-                            )
-                            syncRuntimeStatus()
-                        } catch (_: Exception) {}
+                    } else if (existing.isActive && inferenceEngine != null) {
+                        val curState = inferenceEngine.getModelStatus().state
+                        if (curState != ModelLifecycleState.LOADED &&
+                            curState != ModelLifecycleState.LOADING &&
+                            curState != ModelLifecycleState.GENERATING
+                        ) {
+                            try {
+                                inferenceEngine.loadModel(buildModelConfig(existing))
+                                syncRuntimeStatus()
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
             }
@@ -348,16 +345,7 @@ class ModelsViewModel(
                 modelRepository.setActiveModel(firstValid.id)
                 if (inferenceEngine != null && File(firstValid.filePath).exists()) {
                     try {
-                        inferenceEngine.loadModel(
-                            ModelConfig(
-                                modelId = firstValid.id,
-                                modelPath = firstValid.filePath,
-                                contextLength = firstValid.contextLength,
-                                threads = firstValid.threads,
-                                temperature = firstValid.temperature,
-                                topP = firstValid.topP
-                            )
-                        )
+                        inferenceEngine.loadModel(buildModelConfig(firstValid))
                         syncRuntimeStatus()
                     } catch (_: Exception) {}
                 }
@@ -432,16 +420,7 @@ class ModelsViewModel(
                         modelRepository.addModel(newModel)
                         if (newModel.isActive && inferenceEngine != null && newModel.filePath.isNotEmpty()) {
                             try {
-                                inferenceEngine.loadModel(
-                                    ModelConfig(
-                                        modelId = newModel.id,
-                                        modelPath = newModel.filePath,
-                                        contextLength = newModel.contextLength,
-                                        threads = newModel.threads,
-                                        temperature = newModel.temperature,
-                                        topP = newModel.topP
-                                    )
-                                )
+                                inferenceEngine.loadModel(buildModelConfig(newModel))
                                 syncRuntimeStatus()
                             } catch (_: Exception) {}
                         }
@@ -524,22 +503,29 @@ class ModelsViewModel(
         _notification.value = "Download cancelled"
     }
 
+    private fun buildModelConfig(model: GGUFModel): ModelConfig {
+        val prefs = runCatching { com.agentx.medical.data.local.SettingsPreferencesManager(context) }.getOrNull()
+        val maxCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        return ModelConfig(
+            modelId = model.id,
+            modelPath = model.filePath,
+            contextLength = model.contextLength.coerceIn(512, 8192),
+            threads = (prefs?.loadThreads() ?: model.threads).coerceIn(1, maxCores),
+            gpuLayers = prefs?.effectiveGpuLayers() ?: -1,
+            temperature = model.temperature,
+            topP = model.topP,
+            flashAttention = prefs?.loadFlashAttention() ?: true,
+            kvQuantQ8 = prefs?.loadKvQuantQ8() ?: true
+        )
+    }
+
     fun setActiveModel(modelId: String) {
         viewModelScope.launch {
             modelRepository.setActiveModel(modelId)
             val model = modelRepository.getModelById(modelId)
             if (model != null && model.filePath.isNotEmpty() && inferenceEngine != null) {
                 try {
-                    inferenceEngine.loadModel(
-                        ModelConfig(
-                            modelId = model.id,
-                            modelPath = model.filePath,
-                            contextLength = model.contextLength.coerceIn(512, 3840),
-                            threads = model.threads.coerceIn(1, 4),
-                            temperature = model.temperature,
-                            topP = model.topP
-                        )
-                    )
+                    inferenceEngine.loadModel(buildModelConfig(model))
                     syncRuntimeStatus()
                     _notification.value = "Active model loaded into native engine: ${model.name}"
                 } catch (e: Exception) {
@@ -571,16 +557,7 @@ class ModelsViewModel(
             modelRepository.updateModel(updated)
             if (updated.isActive && _isLoadedInRam.value && inferenceEngine != null) {
                 try {
-                    inferenceEngine.loadModel(
-                        ModelConfig(
-                            modelId = updated.id,
-                            modelPath = updated.filePath,
-                            contextLength = updated.contextLength,
-                            threads = updated.threads,
-                            temperature = updated.temperature,
-                            topP = updated.topP
-                        )
-                    )
+                    inferenceEngine.loadModel(buildModelConfig(updated))
                     syncRuntimeStatus()
                 } catch (_: Exception) {}
             }

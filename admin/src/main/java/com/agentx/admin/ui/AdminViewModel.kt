@@ -128,6 +128,28 @@ class AdminViewModel(
         }
         viewModelScope.launch {
             localEngine.setCpuThreads(_cpuThreads.value)
+            val fa = servePrefs?.getBoolean("engine_flash_attention", true) ?: true
+            val kvQ8 = servePrefs?.getBoolean("engine_kv_q8", true) ?: true
+            val ctxLen = servePrefs?.getInt("engine_context_length", 4096) ?: 4096
+            val minP = servePrefs?.getFloat("engine_min_p", 0.05f) ?: 0.05f
+            val gpuOn = servePrefs?.getBoolean("engine_gpu_offload", true) ?: true
+            val gpuLayers = servePrefs?.getInt("engine_gpu_layers", -1) ?: -1
+            server.updateEngineOptions(fa, kvQ8, ctxLen, minP, gpuOn, gpuLayers)
+
+            servePrefs?.getString("serving_mode", null)?.let { modeName ->
+                runCatching { ServingMode.valueOf(modeName) }.getOrNull()?.let { restored ->
+                    _servingMode.value = restored
+                    server.setServingMode(restored)
+                }
+            }
+            val savedPaths = servePrefs?.getStringSet("persisted_storage_models", emptySet()) ?: emptySet()
+            savedPaths.forEach { path ->
+                val f = java.io.File(path)
+                if (f.exists() && f.isFile && f.canRead()) {
+                    localEngine.registerStorageModel(f.name, f.absolutePath, f.length())
+                }
+            }
+            _storageModels.value = localEngine.storageModels
         }
     }
 
@@ -140,6 +162,18 @@ class AdminViewModel(
     private val _activeLocalModel = MutableStateFlow(localEngine.activeModel)
     private val _localModelStatus = MutableStateFlow(localEngine.status)
     private val _liveTest = MutableStateFlow(LiveTestConsoleMetrics())
+
+    init {
+        viewModelScope.launch {
+            localEngine.activeModelFlow.collect { _activeLocalModel.value = it }
+        }
+        viewModelScope.launch {
+            localEngine.statusFlow.collect { _localModelStatus.value = it }
+        }
+        viewModelScope.launch {
+            localEngine.storageModelsFlow.collect { _storageModels.value = it }
+        }
+    }
 
     private val _geminiApiKey = MutableStateFlow(cloudGateway.geminiApiKey)
     private val _activeModel = MutableStateFlow(cloudGateway.activeModelName)
@@ -305,6 +339,38 @@ class AdminViewModel(
         }
     }
 
+    fun updateEngineOptions(
+        flashAttention: Boolean = localEngine.flashAttentionEnabled,
+        kvQuantQ8: Boolean = localEngine.kvQuantQ8Enabled,
+        contextLength: Int = localEngine.defaultContextLength,
+        minP: Float = localEngine.defaultMinP,
+        gpuOffloadEnabled: Boolean = localEngine.gpuOffloadEnabled,
+        gpuLayers: Int = localEngine.gpuLayers
+    ) {
+        viewModelScope.launch {
+            val clampedCtx = contextLength.coerceIn(1024, 8192)
+            val clampedMinP = minP.coerceIn(0f, 0.5f)
+            try {
+                servePrefs?.edit()
+                    ?.putBoolean("engine_flash_attention", flashAttention)
+                    ?.putBoolean("engine_kv_q8", kvQuantQ8)
+                    ?.putInt("engine_context_length", clampedCtx)
+                    ?.putFloat("engine_min_p", clampedMinP)
+                    ?.putBoolean("engine_gpu_offload", gpuOffloadEnabled)
+                    ?.putInt("engine_gpu_layers", gpuLayers)
+                    ?.apply()
+            } catch (_: Exception) {}
+            val ok = server.updateEngineOptions(flashAttention, kvQuantQ8, clampedCtx, clampedMinP, gpuOffloadEnabled, gpuLayers)
+            _activeLocalModel.value = localEngine.activeModel
+            _localModelStatus.value = localEngine.status
+            _notification.value = if (ok) {
+                "⚙️ Engine updated: GPU=${if (gpuOffloadEnabled) (if (gpuLayers < 0) "Auto" else "${gpuLayers}L") else "OFF"}, FA=${if (flashAttention) "ON" else "OFF"}, KV=${if (kvQuantQ8) "Q8_0" else "F16"}, Ctx=$clampedCtx"
+            } else {
+                "⚠️ Engine option updated; model reload failed"
+            }
+        }
+    }
+
 
     fun refreshThermal() {
         thermalManager.refresh()
@@ -327,6 +393,7 @@ class AdminViewModel(
     fun setServingMode(mode: ServingMode) {
         _servingMode.value = mode
         server.setServingMode(mode)
+        runCatching { servePrefs?.edit()?.putString("serving_mode", mode.name)?.apply() }
         _notification.value = "Serving mode set to: ${mode.label}"
     }
 
@@ -369,6 +436,22 @@ class AdminViewModel(
         }
     }
 
+    private var testJob: kotlinx.coroutines.Job? = null
+
+    fun stopLocalModelTest() {
+        testJob?.cancel()
+        testJob = null
+        viewModelScope.launch {
+            try {
+                localEngine.stopGeneration()
+            } catch (_: Exception) {}
+        }
+        _liveTest.value = _liveTest.value.copy(
+            isGenerating = false,
+            status = "STOPPED"
+        )
+    }
+
     fun importModelFromUri(uri: Uri, context: Context) {
         viewModelScope.launch {
             try {
@@ -376,13 +459,46 @@ class AdminViewModel(
                 context.contentResolver.takePersistableUriPermission(uri, takeFlags)
             } catch (_: Exception) {}
 
-            val fileName = queryFileName(context, uri) ?: "imported_model.gguf"
+            val rawName = queryFileName(context, uri) ?: "imported_model.gguf"
+            val cleanFileName = java.io.File(rawName).name.replace("[^a-zA-Z0-9._-]".toRegex(), "_")
+                .let { if (it.endsWith(".gguf", ignoreCase = true)) it else "$it.gguf" }
             val fileSize = queryFileSize(context, uri)
-            val filePath = uri.toString()
 
-            val registered = localEngine.registerStorageModel(fileName, filePath, fileSize)
+            _notification.value = "Importing & verifying '$cleanFileName'..."
+            val stagedFile = withContext(Dispatchers.IO) {
+                val modelsDir = java.io.File(context.filesDir, "models").apply { if (!exists()) mkdirs() }
+                val dest = java.io.File(modelsDir, cleanFileName)
+                require(dest.canonicalPath.startsWith(modelsDir.canonicalPath.trimEnd(java.io.File.separatorChar) + java.io.File.separator)) {
+                    "Invalid destination path"
+                }
+                val isValidGguf = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    com.agentx.core.inference.gguf.GgufMetadataParser.parse(stream).isValid
+                } ?: false
+                if (!isValidGguf) return@withContext null
+
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output ->
+                        val buffer = ByteArray(1024 * 1024)
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                        }
+                        output.flush()
+                    }
+                }
+                dest
+            }
+
+            if (stagedFile == null || !stagedFile.exists()) {
+                _notification.value = "Failed: Selected file is not a valid readable GGUF model."
+                return@launch
+            }
+
+            val actualSize = stagedFile.length().takeIf { it > 0L } ?: fileSize
+            val registered = localEngine.registerStorageModel(cleanFileName, stagedFile.absolutePath, actualSize)
+            persistRegisteredStorageModels()
             _storageModels.value = localEngine.storageModels
-            _notification.value = "Imported '${registered.name}' from storage. Loading..."
+            _notification.value = "Imported '${registered.name}' (${actualSize / (1024 * 1024)} MB). Loading..."
 
             loadLocalModel(registered.id)
         }
@@ -396,6 +512,7 @@ class AdminViewModel(
                 localEngine.scanStorageForModels(context)
             }
             _storageModels.value = localEngine.storageModels
+            persistRegisteredStorageModels()
             _isScanningStorage.value = false
             if (discovered.isNotEmpty()) {
                 _notification.value = "Found ${discovered.size} model(s) in phone storage."
@@ -405,13 +522,29 @@ class AdminViewModel(
         }
     }
 
+    fun refreshStorageIfPermitted(context: Context) {
+        val hasAccess = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.os.Environment.isExternalStorageManager()
+        } else true
+        if (!hasAccess || _isScanningStorage.value || _storageModels.value.isNotEmpty()) return
+        scanDeviceStorage(context)
+    }
+
     fun removeStorageModel(modelId: String) {
         val removed = localEngine.removeStorageModel(modelId)
         if (removed) {
+            persistRegisteredStorageModels()
             _storageModels.value = localEngine.storageModels
             _activeLocalModel.value = localEngine.activeModel
             _localModelStatus.value = localEngine.status
             _notification.value = "Removed model from storage catalog."
+        }
+    }
+
+    private fun persistRegisteredStorageModels() {
+        val paths = localEngine.storageModels.mapNotNull { it.filePath }.toSet()
+        runCatching {
+            servePrefs?.edit()?.putStringSet("persisted_storage_models", paths)?.apply()
         }
     }
 
@@ -431,7 +564,8 @@ class AdminViewModel(
     }
 
     fun runLocalModelTest() {
-        viewModelScope.launch {
+        testJob?.cancel()
+        testJob = viewModelScope.launch {
             val prompt = _liveTest.value.prompt.ifBlank { "Explain how on-device AI models stream layers efficiently on mobile hardware." }
             val activeMode = _servingMode.value
             val isLocal = activeMode == ServingMode.LOCAL_MODEL || (activeMode == ServingMode.HYBRID && !cloudGateway.isConfigured)
@@ -455,7 +589,9 @@ class AdminViewModel(
 
             val start = System.currentTimeMillis()
             var firstTokenTime: Long? = null
+            var lastUiUpdate = 0L
             var count = 0
+            val sb = StringBuilder()
 
             try {
                 if (isLocal) {
@@ -466,19 +602,23 @@ class AdminViewModel(
                             _liveTest.value = _liveTest.value.copy(ttftMs = now - start)
                         }
                         count++
-                        val currentText = (_liveTest.value.response ?: "") + token
-                        val genSec = (now - (firstTokenTime ?: start)) / 1000.0
-                        val currentSpeed = if (genSec > 0.05) count / genSec else 0.0
+                        sb.append(token)
+                        if (now - lastUiUpdate >= 40L || count <= 3) {
+                            lastUiUpdate = now
+                            val genSec = (now - (firstTokenTime ?: start)) / 1000.0
+                            val currentSpeed = if (genSec > 0.05) count / genSec else 0.0
 
-                        _liveTest.value = _liveTest.value.copy(
-                            response = currentText,
-                            tokenCount = count,
-                            tokensPerSecond = currentSpeed
-                        )
+                            _liveTest.value = _liveTest.value.copy(
+                                response = sb.toString(),
+                                tokenCount = count,
+                                tokensPerSecond = currentSpeed
+                            )
+                        }
                     }
                 } else {
                     val fullResponse = cloudGateway.generateChatCompletion(prompt = prompt)
                     val completedAt = System.currentTimeMillis()
+                    sb.append(fullResponse)
                     _liveTest.value = _liveTest.value.copy(
                         response = fullResponse,
                         ttftMs = completedAt - start,
@@ -494,6 +634,8 @@ class AdminViewModel(
 
                 _liveTest.value = _liveTest.value.copy(
                     isGenerating = false,
+                    response = sb.toString(),
+                    tokenCount = count,
                     latencyMs = totalDuration,
                     tokensPerSecond = finalSpeed,
                     status = "200 OK"
@@ -502,7 +644,7 @@ class AdminViewModel(
                 _liveTest.value = _liveTest.value.copy(
                     isGenerating = false,
                     status = "FAILED",
-                    response = "Inference execution error: ${e.message}"
+                    response = if (sb.isNotEmpty()) sb.toString() else "Inference execution error: ${e.message}"
                 )
             }
         }
@@ -899,21 +1041,13 @@ Used Storage:    ${String.format(java.util.Locale.US, "%.1f", usedPct)}%
                 if (expr.isBlank()) {
                     "Usage: calc <expression> (e.g. 'calc 15 * (4 + 6) / 2')"
                 } else {
-                    val sanitized = expr.replace(" ", "")
-                    val res = when {
-                        sanitized.contains("+") -> sanitized.split("+").sumOf { it.toDoubleOrNull() ?: 0.0 }
-                        sanitized.contains("*") -> sanitized.split("*").fold(1.0) { acc, s -> acc * (s.toDoubleOrNull() ?: 1.0) }
-                        sanitized.contains("-") -> {
-                            val p = sanitized.split("-")
-                            p.drop(1).fold(p[0].toDoubleOrNull() ?: 0.0) { acc, s -> acc - (s.toDoubleOrNull() ?: 0.0) }
-                        }
-                        sanitized.contains("/") -> {
-                            val p = sanitized.split("/")
-                            p.drop(1).fold(p[0].toDoubleOrNull() ?: 0.0) { acc, s -> acc / (s.toDoubleOrNull() ?: 1.0) }
-                        }
-                        else -> expr.toDoubleOrNull() ?: 0.0
+                    try {
+                        val res = com.agentx.core.agent.tools.CalculatorTool.evaluateMathExpression(expr)
+                        val formatted = if (res % 1.0 == 0.0 && kotlin.math.abs(res) < 1e15) res.toLong().toString() else res.toString()
+                        "Result: $formatted"
+                    } catch (e: Exception) {
+                        "ERR: Invalid expression '$expr' (${e.message})"
                     }
-                    "Result: $res"
                 }
             }
 

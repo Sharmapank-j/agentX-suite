@@ -379,7 +379,7 @@ class TunnelManager(
                 readTimeout = 8000
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "AgentX-Serve/1.0")
+                setRequestProperty("User-Agent", "AgentX-Serve/1.1.1")
             }
             val code = conn.responseCode
             val latency = System.currentTimeMillis() - start

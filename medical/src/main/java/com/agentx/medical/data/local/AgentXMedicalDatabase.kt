@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
         ExecutionEntity::class,
         MemoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AgentXMedicalDatabase : RoomDatabase() {
@@ -58,6 +58,13 @@ abstract class AgentXMedicalDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AgentXMedicalDatabase? = null
 
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN folder_name TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AgentXMedicalDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -65,6 +72,7 @@ abstract class AgentXMedicalDatabase : RoomDatabase() {
                     AgentXMedicalDatabase::class.java,
                     "agentx_medical_database.db"
                 )
+                    .addMigrations(MIGRATION_2_3)
                     .addCallback(DatabaseCallback())
                     .fallbackToDestructiveMigration()
                     .build()
@@ -126,7 +134,7 @@ abstract class AgentXMedicalDatabase : RoomDatabase() {
                         id = "agent_coder",
                         name = "Biomedical & Clinical Coder",
                         role = "CODER",
-                        systemPrompt = "You are the Biomedical & Clinical Coder. Calculate clinical scores (eGFR, CHA2DS2-VASc, Wells, MELD, APACHE II, Corrected QT) and execute biomedical algorithms with absolute mathematical precision.",
+                        systemPrompt = "You are the Biomedical & Clinical Coder. Calculate validated clinical scores (eGFR CKD-EPI 2021, Cockcroft-Gault CrCl, CHA2DS2-VASc, HAS-BLED, Wells DVT/PE, CURB-65, APGAR, Anion Gap & Delta-Delta, Corrected Calcium/Sodium, Serum Osmolality, QTc, BMI/BSA) using deterministic tools without arithmetic approximation.",
                         isDefault = true,
                         icon = "calculate"
                     ),
@@ -171,7 +179,7 @@ abstract class AgentXMedicalDatabase : RoomDatabase() {
                     ToolEntity(
                         id = "tool_clinical_calc",
                         name = "Clinical Risk & Dosage Calculator",
-                        description = "Calculates eGFR (CKD-EPI), CHA2DS2-VASc score, Wells score for DVT/PE, Mean Arterial Pressure (MAP), and drug dose adjustments",
+                        description = "Calculates 14 deterministic clinical scores: eGFR (CKD-EPI 2021), Cockcroft-Gault CrCl, CHA2DS2-VASc, HAS-BLED, Wells DVT/PE, CURB-65, APGAR, Anion Gap, Corrected Ca/Na, Osmolality, QTc, and BMI/BSA",
                         category = "Clinical Tools",
                         requiresPermission = false,
                         schemaJson = "{\"calculation\": \"string\", \"parameters\": \"object\"}"

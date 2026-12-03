@@ -43,7 +43,11 @@ data class ModelInfo(
     val modelPath: String? = null,
     val mmprojPath: String? = null,
     val supportsVision: Boolean = false,
-    val architecture: String = "llama"
+    val architecture: String = "llama",
+    val flashAttention: Boolean = true,
+    val kvQuantQ8: Boolean = true,
+    val warmupOnLoad: Boolean = false,
+    val gpuLayers: Int = -1
 )
 
 @Serializable
@@ -54,6 +58,7 @@ data class GenerationRequest(
     val temperature: Float = 0.7f,
     val topP: Float = 0.9f,
     val topK: Int = 40,
+    val minP: Float = 0.05f,
     val repetitionPenalty: Float = 1.1f,
     val seed: Int = 0,
     val maxTokens: Int = 1024,
@@ -62,7 +67,8 @@ data class GenerationRequest(
     val preferredModelId: String? = null,
     val executionMode: ExecutionMode = ExecutionMode.HYBRID,
     val imageBase64: String? = null,
-    val imageMimeType: String? = null
+    val imageMimeType: String? = null,
+    val grammar: String? = null
 )
 
 sealed class GenerationEvent {
@@ -75,7 +81,10 @@ sealed class GenerationEvent {
         val providerId: String,
         val modelId: String,
         val tokensPerSecond: Double = 0.0,
-        val ttftMs: Long = 0L
+        val ttftMs: Long = 0L,
+        val cachedPromptTokens: Int = 0,
+        val prefillMs: Long = 0L,
+        val decodeMs: Long = 0L
     ) : GenerationEvent()
     data class Error(
         val cause: Throwable,

@@ -2,7 +2,11 @@ package com.agentx.ui.components
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +34,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,72 +89,98 @@ fun PermissionsDisclosureDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 640.dp)
                 .padding(8.dp),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
         ) {
             Column(
-                modifier = Modifier
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Welcome to $appName",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
                         )
-                        Text(
-                            text = "Permissions & System Capabilities",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
+                        Column {
+                            Text(
+                                text = "Welcome to $appName",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Permissions & System Capabilities",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
                     }
+
+                    Text(
+                        text = "$appName executes genuine on-device LLMs completely offline. To ensure unrestricted inference and model serving, please grant the following permissions:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Memory,
+                        title = "Unrestricted RAM & CPU Execution",
+                        description = "Allocates native RAM memory to load complete GGUF model weights into device memory for low-latency offline inference."
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Storage,
+                        title = "Model File & Storage Access",
+                        description = "Reads, stages, and caches model weights (.gguf) from Downloads, Documents, and app sandboxes without size restrictions."
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Notifications,
+                        title = "Background Tasks & Live Sessions",
+                        description = "Keeps the local model loaded in memory across app screens and delivers status notifications during generation."
+                    )
+
+                    CapabilityItem(
+                        icon = Icons.Default.Wifi,
+                        title = "Local Network Serving (Optional)",
+                        description = "Enables communication with local AgentX Serve instances across your Wi-Fi network with zero cloud transmission."
+                    )
                 }
 
-                Text(
-                    text = "$appName executes genuine on-device LLMs completely offline. To ensure unrestricted inference and model serving, please grant the following permissions:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Memory,
-                    title = "Unrestricted RAM & CPU Execution",
-                    description = "Allocates native RAM memory to load complete GGUF model weights into device memory for low-latency offline inference."
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Storage,
-                    title = "Model File & Storage Access",
-                    description = "Reads, stages, and caches model weights (.gguf) from Downloads, Documents, and app sandboxes without size restrictions."
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Notifications,
-                    title = "Background Tasks & Live Sessions",
-                    description = "Keeps the local model loaded in memory across app screens and delivers status notifications during generation."
-                )
-
-                CapabilityItem(
-                    icon = Icons.Default.Wifi,
-                    title = "Local Network Serving (Optional)",
-                    description = "Enables communication with local AgentX Serve instances across your Wi-Fi network with zero cloud transmission."
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Allow Access to Downloads (.gguf)", fontWeight = FontWeight.Medium)
+                    }
+                }
 
                 Button(
                     onClick = {
