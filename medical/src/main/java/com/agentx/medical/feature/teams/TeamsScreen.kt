@@ -82,7 +82,7 @@ fun TeamsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(state.teams) { team ->
+            items(state.teams, key = { it.id }) { team ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -171,7 +171,7 @@ fun TeamBuilderScreen(
 
             Text("Team Members & Execution Pipeline", style = MaterialTheme.typography.titleMedium)
             LazyColumn(modifier = Modifier.weight(1f)) {
-                items(state.availableAgents) { agent ->
+                items(state.availableAgents, key = { it.id }) { agent ->
                     val isChecked = selectedAgentIds.contains(agent.id)
                     Row(
                         modifier = Modifier

@@ -868,7 +868,7 @@ fun ChatScreen(
                             contentPadding = PaddingValues(vertical = 14.dp),
                             reverseLayout = false
                         ) {
-                            items(state.messages) { message ->
+                            items(state.messages, key = { it.id }) { message ->
                                 ChatMessageItem(
                                     message = message,
                                     onRegenerate = { viewModel.regenerateResponse(message.id) },
@@ -1126,7 +1126,7 @@ fun ChatScreen(
                     )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(state.allModels) { model ->
+                        items(state.allModels, key = { it.id }) { model ->
                             val isSelected = model.id == state.activeModel?.id
                             Surface(
                                 shape = RoundedCornerShape(10.dp),

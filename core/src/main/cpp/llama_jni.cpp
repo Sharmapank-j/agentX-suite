@@ -34,6 +34,7 @@ struct AgentXContext {
     bool kvQuantQ8Active = false;
     int activeGpuLayers = 0;
     size_t cachedSystemPrefixLen = 0;
+    std::string cachedSystemPromptText;
     std::vector<llama_token> cachedTokens;
     int64_t lastPromptTokens = 0;
     int64_t lastCachedHitTokens = 0;
@@ -46,13 +47,21 @@ static jstring utf8ToJString(JNIEnv * env, const char * bytes, size_t length) {
     if (bytes == nullptr || length == 0) {
         return env->NewStringUTF("");
     }
-    // Direct UTF-8 to UTF-16 conversion avoiding deprecated codecvt
-    std::vector<jchar> utf16;
-    utf16.reserve(length);
+    // Use stack storage for common token pieces to avoid heap allocation per token.
+    constexpr size_t kStackCap = 512;
+    jchar stackBuf[kStackCap];
+    std::vector<jchar> heapBuf;
+    jchar * out = stackBuf;
+    size_t outLen = 0;
+    const size_t maxUnits = length * 2;
+    if (maxUnits > kStackCap) {
+        heapBuf.resize(maxUnits);
+        out = heapBuf.data();
+    }
     size_t i = 0;
     while (i < length) {
         uint32_t codepoint = 0;
-        unsigned char c = static_cast<unsigned char>(bytes[i++]);
+        const unsigned char c = static_cast<unsigned char>(bytes[i++]);
         if (c < 0x80) {
             codepoint = c;
         } else if ((c & 0xE0) == 0xC0) {
@@ -75,14 +84,14 @@ static jstring utf8ToJString(JNIEnv * env, const char * bytes, size_t length) {
             i += 3;
         }
         if (codepoint <= 0xFFFF) {
-            utf16.push_back(static_cast<jchar>(codepoint));
+            out[outLen++] = static_cast<jchar>(codepoint);
         } else {
             codepoint -= 0x10000;
-            utf16.push_back(static_cast<jchar>(0xD800 + (codepoint >> 10)));
-            utf16.push_back(static_cast<jchar>(0xDC00 + (codepoint & 0x3FF)));
+            out[outLen++] = static_cast<jchar>(0xD800 + (codepoint >> 10));
+            out[outLen++] = static_cast<jchar>(0xDC00 + (codepoint & 0x3FF));
         }
     }
-    return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
+    return env->NewString(out, static_cast<jsize>(outLen));
 }
 
 static size_t getCompleteUtf8Length(const std::string & s) {
@@ -186,15 +195,38 @@ struct ChatTurn {
     std::string content;
 };
 
+static bool startsWithPrefix(const std::string & s, const char * prefix) {
+    const size_t n = std::strlen(prefix);
+    return s.size() >= n && s.compare(0, n, prefix) == 0;
+}
+
+static bool isPreambleSectionHeader(const std::string & trimmed) {
+    return trimmed == "### Relevant User Memory & Profile:" ||
+           trimmed == "### Previous Context Summary:" ||
+           trimmed == "### System Instructions:" ||
+           startsWithPrefix(trimmed, "### Instant Memory") ||
+           startsWithPrefix(trimmed, "### Recent Memory") ||
+           startsWithPrefix(trimmed, "### Remote Memory") ||
+           startsWithPrefix(trimmed, "### Long-Term Memory") ||
+           startsWithPrefix(trimmed, "--- RETRIEVED KNOWLEDGE BASE CONTEXT ---");
+}
+
+static void appendTurnMerged(std::vector<ChatTurn> & turns, const std::string & role, const std::string & content) {
+    if (role.empty() || content.empty()) return;
+    if (!turns.empty() && turns.back().role == role) {
+        turns.back().content += "\n\n";
+        turns.back().content += content;
+    } else {
+        turns.push_back({role, content});
+    }
+}
+
 static std::vector<ChatTurn> parsePromptTurns(const std::string & systemPrompt, const std::string & userPrompt) {
     std::vector<ChatTurn> turns;
     std::string combinedSystem = systemPrompt;
 
-    const std::string uTag = "User:";
-    const std::string aTag = "Assistant:";
-
-    const bool hasRoleMarkers = (userPrompt.find(uTag) != std::string::npos ||
-                                 userPrompt.find(aTag) != std::string::npos);
+    const bool hasRoleMarkers = (userPrompt.find("User:") != std::string::npos ||
+                                 userPrompt.find("Assistant:") != std::string::npos);
 
     if (!hasRoleMarkers) {
         if (!combinedSystem.empty()) turns.push_back({"system", combinedSystem});
@@ -204,62 +236,58 @@ static std::vector<ChatTurn> parsePromptTurns(const std::string & systemPrompt, 
 
     std::string currentRole;
     std::string currentContent;
+    std::string trimmed;
+    bool inContextPreamble = false;
+    bool seenConversationTurn = false;
 
-    std::vector<std::string> lines;
     size_t start = 0;
     while (start < userPrompt.size()) {
         size_t end = userPrompt.find('\n', start);
         if (end == std::string::npos) end = userPrompt.size();
-        lines.push_back(userPrompt.substr(start, end - start));
-        start = end + 1;
-    }
-
-    bool inContextPreamble = false;
-    bool seenConversationTurn = false;
-    for (const auto & line : lines) {
-        std::string trimmed = line;
-        size_t first = trimmed.find_first_not_of(" \t\r");
-        if (first != std::string::npos) trimmed = trimmed.substr(first);
-        else trimmed.clear();
+        const size_t lineLen = end - start;
+        const size_t first = userPrompt.find_first_not_of(" \t\r", start);
+        if (first == std::string::npos || first >= end) {
+            trimmed.clear();
+        } else {
+            size_t last = end;
+            while (last > first && (userPrompt[last - 1] == '\r' || userPrompt[last - 1] == ' ' || userPrompt[last - 1] == '\t')) {
+                --last;
+            }
+            trimmed.assign(userPrompt, first, last - first);
+        }
 
         if (trimmed == "### Conversation History:") {
             inContextPreamble = false;
+            start = end + 1;
             continue;
         }
-        if (trimmed == "### Relevant User Memory & Profile:" ||
-            trimmed == "### Previous Context Summary:" ||
-            trimmed == "### System Instructions:") {
-            if (!seenConversationTurn) {
-                inContextPreamble = true;
-                if (trimmed != "### System Instructions:") {
-                    if (!combinedSystem.empty()) combinedSystem += "\n\n";
-                    combinedSystem += trimmed;
-                }
-                continue;
+        if (!seenConversationTurn && isPreambleSectionHeader(trimmed)) {
+            inContextPreamble = true;
+            if (trimmed != "### System Instructions:") {
+                if (!combinedSystem.empty()) combinedSystem += "\n\n";
+                combinedSystem += trimmed;
             }
+            start = end + 1;
+            continue;
         }
 
-        if (trimmed.rfind("User:", 0) == 0) {
+        if (startsWithPrefix(trimmed, "User:")) {
             inContextPreamble = false;
             seenConversationTurn = true;
-            if (!currentRole.empty() && !currentContent.empty()) {
-                turns.push_back({currentRole, currentContent});
-            }
+            appendTurnMerged(turns, currentRole, currentContent);
             currentContent.clear();
             currentRole = "user";
             currentContent = trimmed.substr(5);
             if (!currentContent.empty() && currentContent[0] == ' ') currentContent.erase(0, 1);
-        } else if (trimmed.rfind("Assistant:", 0) == 0) {
+        } else if (startsWithPrefix(trimmed, "Assistant:")) {
             inContextPreamble = false;
             seenConversationTurn = true;
-            if (!currentRole.empty() && !currentContent.empty()) {
-                turns.push_back({currentRole, currentContent});
-            }
+            appendTurnMerged(turns, currentRole, currentContent);
             currentContent.clear();
             currentRole = "assistant";
             currentContent = trimmed.substr(10);
             if (!currentContent.empty() && currentContent[0] == ' ') currentContent.erase(0, 1);
-        } else if (trimmed.rfind("System:", 0) == 0) {
+        } else if (startsWithPrefix(trimmed, "System:")) {
             inContextPreamble = false;
             std::string sysContent = trimmed.substr(7);
             if (!sysContent.empty() && sysContent[0] == ' ') sysContent.erase(0, 1);
@@ -274,13 +302,12 @@ static std::vector<ChatTurn> parsePromptTurns(const std::string & systemPrompt, 
             }
         } else {
             if (currentRole.empty()) currentRole = "user";
-            if (!currentContent.empty()) currentContent += "\n";
-            currentContent += line;
+            if (!currentContent.empty()) currentContent += '\n';
+            currentContent.append(userPrompt, start, lineLen);
         }
+        start = end + 1;
     }
-    if (!currentRole.empty() && !currentContent.empty()) {
-        turns.push_back({currentRole, currentContent});
-    }
+    appendTurnMerged(turns, currentRole, currentContent);
     if (!combinedSystem.empty()) {
         turns.insert(turns.begin(), {"system", combinedSystem});
     }
@@ -465,14 +492,14 @@ static bool hasRepetitionLoop(const std::string & text) {
 }
 
 static bool hitStopSequenceTail(
-        const std::string & totalGeneratedText,
-        const std::string & latestPiece,
+        const std::string & tailWindow,
+        size_t latestPieceLen,
         const std::vector<std::string> & stopSequences) {
     for (const auto & stopSeq : stopSequences) {
         if (!stopSeq.empty()) {
-            const size_t window = stopSeq.size() + latestPiece.size() + 4;
-            const size_t startAt = totalGeneratedText.size() > window ? totalGeneratedText.size() - window : 0;
-            if (totalGeneratedText.find(stopSeq, startAt) != std::string::npos) {
+            const size_t window = stopSeq.size() + latestPieceLen + 4;
+            const size_t startAt = tailWindow.size() > window ? tailWindow.size() - window : 0;
+            if (tailWindow.find(stopSeq, startAt) != std::string::npos) {
                 return true;
             }
         }
@@ -496,7 +523,8 @@ static jint runGenerationLoop(
     int generated = 0;
     char piece[4096];
     std::string utf8Buffer;
-    std::string totalGeneratedText;
+    std::string tailWindow;
+    tailWindow.reserve(1600);
     llama_pos n_pos = startPos;
 
     LOGI("Starting token generation loop (maxTokens=%d, n_pos=%d, n_ctx=%u)...", maxGen, n_pos, n_ctx);
@@ -530,15 +558,18 @@ static jint runGenerationLoop(
             utf8Buffer.append(piece, static_cast<size_t>(pieceLength));
             const size_t completeLen = getCompleteUtf8Length(utf8Buffer);
             if (completeLen > 0) {
-                std::string pieceStr(utf8Buffer.data(), completeLen);
-                totalGeneratedText.append(pieceStr);
+                tailWindow.append(utf8Buffer.data(), completeLen);
+                // Keep tailWindow bounded in O(1) amortized memory while still > 3 * maxLongSpan
+                if (tailWindow.size() > 1536) {
+                    tailWindow.erase(0, tailWindow.size() - 960);
+                }
 
-                if (hitStopSequenceTail(totalGeneratedText, pieceStr, stopSequences)) {
+                if (hitStopSequenceTail(tailWindow, completeLen, stopSequences)) {
                     utf8Buffer.clear();
                     LOGI("Stop sequence encountered; terminating generation.");
                     break;
                 }
-                if (hasRepetitionLoop(totalGeneratedText)) {
+                if (hasRepetitionLoop(tailWindow)) {
                     utf8Buffer.clear();
                     LOGI("Repetition loop detected at step %d; terminating generation.", i);
                     break;
@@ -851,12 +882,21 @@ static jint internalGenerate(
     }
 
     if (hasSystemTurn && !systemOnlyPrompt.empty()) {
-        const int n_sys = -llama_tokenize(
-            state->vocab, systemOnlyPrompt.c_str(), static_cast<int32_t>(systemOnlyPrompt.size()),
-            nullptr, 0, true, true);
-        if (n_sys > 0 && static_cast<size_t>(n_sys) < promptTokens.size()) {
-            state->cachedSystemPrefixLen = static_cast<size_t>(n_sys);
+        if (state->cachedSystemPromptText != systemOnlyPrompt) {
+            const int n_sys = -llama_tokenize(
+                state->vocab, systemOnlyPrompt.c_str(), static_cast<int32_t>(systemOnlyPrompt.size()),
+                nullptr, 0, true, true);
+            if (n_sys > 0 && static_cast<size_t>(n_sys) < promptTokens.size()) {
+                state->cachedSystemPrefixLen = static_cast<size_t>(n_sys);
+                state->cachedSystemPromptText = systemOnlyPrompt;
+            } else {
+                state->cachedSystemPrefixLen = 0;
+                state->cachedSystemPromptText.clear();
+            }
         }
+    } else {
+        state->cachedSystemPrefixLen = 0;
+        state->cachedSystemPromptText.clear();
     }
 
     const uint32_t n_ctx = llama_n_ctx(state->context);

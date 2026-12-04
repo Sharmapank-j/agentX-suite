@@ -51,9 +51,11 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
@@ -150,6 +152,14 @@ fun SettingsScreen(
                 backupPassphrase = ""
                 showBackupImportDialog = true
             }
+        }
+    }
+
+    val ragDocsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.ingestRagDocuments(context, uris)
         }
     }
     var showHipaaDialog by remember { mutableStateOf(false) }
@@ -1330,8 +1340,18 @@ fun SettingsScreen(
                 }
             }
 
-            // ── Model Context Protocol (MCP) Subsystem ───────────────────────
-            Text("Model Context Protocol (MCP)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            // ── RAG & connections (Document Knowledge Base + MCP Servers) ─────
+            Text("RAG & connections", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            RagKnowledgeBaseCard(
+                documents = state.ragDocuments,
+                totalChunks = state.totalRagChunks,
+                isIngesting = state.isIngestingRagDoc,
+                statusMessage = state.ragStatusMessage,
+                onUploadDocs = { ragDocsLauncher.launch(arrayOf("*/*")) },
+                onRemoveDoc = { viewModel.removeRagDocument(it) },
+                onClearAll = { viewModel.clearAllRagDocuments() }
+            )
 
             McpSubsystemCard(
                 servers = state.mcpServers,
@@ -1572,7 +1592,7 @@ fun ToolPermissionsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(state.tools) { tool ->
+            items(state.tools, key = { it.id }) { tool ->
                 val perm = state.permissions.find { it.toolId == tool.id }
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -1725,7 +1745,7 @@ fun ExecutionMonitorScreen(
                     }
                 }
             } else {
-                items(state.executions) { exec ->
+                items(state.executions, key = { it.id }) { exec ->
                     ExecutionLogItem(exec)
                 }
             }
@@ -1827,6 +1847,128 @@ private fun ExecutionLogItem(exec: ExecutionLog) {
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RagKnowledgeBaseCard(
+    documents: List<com.agentx.core.rag.RagDocumentSummary>,
+    totalChunks: Int,
+    isIngesting: Boolean,
+    statusMessage: String?,
+    onUploadDocs: () -> Unit,
+    onRemoveDoc: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Knowledge Base Documents (RAG)", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (documents.isEmpty()) "No documents uploaded yet"
+                            else "${documents.size} document(s) • $totalChunks indexed chunks",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Text(
+                "Upload PDF, DOCX, XLSX, Markdown, CSV, HTML, or TXT files here. All chats automatically retrieve relevant passages and cite uploaded sources.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(onClick = onUploadDocs, enabled = !isIngesting) {
+                    if (isIngesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Indexing...")
+                    } else {
+                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Upload Docs")
+                    }
+                }
+                if (documents.isNotEmpty()) {
+                    OutlinedButton(onClick = onClearAll, enabled = !isIngesting) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Clear All")
+                    }
+                }
+            }
+
+            statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (documents.isNotEmpty()) {
+                HorizontalDivider()
+                documents.forEach { doc ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(doc.fileName, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "${doc.chunkCount} chunks • ~${doc.totalTokens} tokens • Active for RAG",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemoveDoc(doc.documentId) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Remove ${doc.fileName}",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -51,6 +51,14 @@ data class DocumentCitation(
     val similarityScore: Float = 0.0f
 )
 
+@Serializable
+data class RagDocumentSummary(
+    val documentId: String,
+    val fileName: String,
+    val chunkCount: Int,
+    val totalTokens: Int = 0
+)
+
 interface DocumentParser {
     val supportedType: SupportedDocumentType
     suspend fun parse(inputStream: java.io.InputStream, metadata: DocumentMetadata): String
@@ -67,7 +75,7 @@ class SlidingWindowChunker : DocumentChunker {
         targetChunkSize: Int,
         overlap: Int
     ): List<DocumentChunk> {
-        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val words = text.split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
 
         val chunks = mutableListOf<DocumentChunk>()
@@ -84,7 +92,7 @@ class SlidingWindowChunker : DocumentChunker {
                     documentId = documentId,
                     chunkIndex = chunkIndex++,
                     text = chunkText,
-                    tokenCount = (chunkWords.size * 1.3).toInt() // Rough token estimation
+                    tokenCount = (chunkWords.size * 4 + 2) / 3
                 )
             )
 
@@ -94,6 +102,10 @@ class SlidingWindowChunker : DocumentChunker {
 
         return chunks
     }
+
+    private companion object {
+        val WHITESPACE_REGEX = Regex("\\s+")
+    }
 }
 
 interface VectorStore {
@@ -101,5 +113,6 @@ interface VectorStore {
     suspend fun searchSimilar(queryEmbedding: FloatArray, topK: Int = 5, threshold: Float = 0.65f): List<DocumentCitation>
     suspend fun searchLexical(query: String, topK: Int = 5): List<DocumentCitation> = emptyList()
     suspend fun deleteDocument(documentId: String)
+    suspend fun clear() {}
     suspend fun getChunkCount(): Int
 }

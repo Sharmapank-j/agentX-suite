@@ -1,6 +1,7 @@
 package com.agentx.core.agent.orchestrator
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -34,7 +35,8 @@ data class ReActResult(
  */
 object ReActToolLoop {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val TOOL_CALL_PREFIX_REGEX = Regex("""(?:TOOL_CALL\s*:|<tool_call[^>]*>)\s*""", RegexOption.IGNORE_CASE)
 
     fun buildToolSystemInstruction(tools: List<ReActToolSpec>): String {
         if (tools.isEmpty()) return ""
@@ -48,22 +50,70 @@ object ReActToolLoop {
         """.trimIndent()
     }
 
-    fun parseToolCall(responseText: String): ParsedToolCall? {
-        val markerJson = Regex("""TOOL_CALL:\s*(\{[\s\S]*\})""").find(responseText)?.groupValues?.get(1)
-            ?: Regex("""<tool_call>\s*(\{[\s\S]*?\})\s*</tool_call>""").find(responseText)?.groupValues?.get(1)
-            ?: return null
-
-        return try {
-            val obj = json.parseToJsonElement(markerJson.trim()).jsonObject
-            val toolId = obj["tool"]?.jsonPrimitive?.content
-                ?: obj["name"]?.jsonPrimitive?.content
-                ?: return null
-            val argsEl = obj["args"] ?: obj["arguments"]
-            val argsJson = argsEl?.toString() ?: "{}"
-            ParsedToolCall(toolId = toolId.trim(), argumentsJson = argsJson)
-        } catch (_: Throwable) {
-            null
+    /**
+     * Extracts a balanced `{ ... }` JSON object starting at the first `{` at or after [startAt],
+     * respecting JSON string literals and escaped characters so trailing text never corrupts parsing.
+     */
+    fun extractBalancedJsonObject(text: String, startAt: Int = 0): String? {
+        val openIdx = text.indexOf('{', startAt)
+        if (openIdx < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in openIdx until text.length) {
+            val ch = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            return text.substring(openIdx, i + 1)
+                        }
+                    }
+                }
+            }
         }
+        return null
+    }
+
+    /** Safely reads a string or primitive argument from a tool call JSON string. */
+    fun extractStringArg(argsJson: String, key: String, fallback: String = ""): String {
+        if (argsJson.isBlank()) return fallback
+        return try {
+            val obj = json.parseToJsonElement(argsJson.trim()).jsonObject
+            obj[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: fallback
+        } catch (_: Throwable) {
+            fallback
+        }
+    }
+
+    fun parseToolCall(responseText: String): ParsedToolCall? {
+        for (match in TOOL_CALL_PREFIX_REGEX.findAll(responseText)) {
+            val candidate = extractBalancedJsonObject(responseText, match.range.last + 1) ?: continue
+            val parsed = try {
+                val obj = json.parseToJsonElement(candidate).jsonObject
+                val toolId = obj["tool"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["name"]?.jsonPrimitive?.contentOrNull
+                    ?: continue
+                val argsEl = obj["args"] ?: obj["arguments"]
+                val argsJson = argsEl?.toString() ?: "{}"
+                ParsedToolCall(toolId = toolId.trim(), argumentsJson = argsJson)
+            } catch (_: Throwable) {
+                null
+            }
+            if (parsed != null) return parsed
+        }
+        return null
     }
 
     suspend fun run(

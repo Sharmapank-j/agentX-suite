@@ -1,5 +1,7 @@
 package com.agentx.medical.intelligence
 
+import java.util.concurrent.ConcurrentHashMap
+
 data class MedicalQueryClassification(
     val primaryDiscipline: MedicalDiscipline,
     val secondaryDiscipline: MedicalDiscipline? = null,
@@ -13,6 +15,21 @@ data class MedicalQueryClassification(
  * Categorizes queries across 21 disciplines, 20+ intents, and 3 triage urgency levels.
  */
 object MedicalQueryClassifier {
+
+    private val wordRegexCache = ConcurrentHashMap<String, Regex>()
+    private val BASE_ENTITIES = listOf(
+        "copd", "asthma", "pneumonia", "dka", "diabetic ketoacidosis", "aki", "acute kidney injury",
+        "ckd", "pph", "postpartum haemorrhage", "appendicitis", "cholecystitis", "stemi", "nstemi",
+        "heart failure", "atrial fibrillation", "stroke", "migraine", "epilepsy", "meningitis",
+        "cirrhosis", "pancreatitis", "pulmonary embolism", "dvt", "sepsis", "anaphylaxis",
+        "ace inhibitors", "metformin", "insulin", "adrenaline", "morphine", "amiodarone", "warfarin",
+        "apixaban", "heparin", "ceftriaxone", "vancomycin", "piperacillin", "salbutamol", "furosemide"
+    )
+
+    private fun cachedWordRegex(keyword: String): Regex =
+        wordRegexCache.getOrPut(keyword) {
+            Regex("\\b${Regex.escape(keyword)}\\b", RegexOption.IGNORE_CASE)
+        }
 
     fun classify(query: String): MedicalQueryClassification {
         val trimmed = query.trim()
@@ -85,7 +102,7 @@ object MedicalQueryClassifier {
             var score = 0
             val effectiveKeywords = DynamicMedicalKnowledgeManager.augmentKeywords(discipline.title, discipline.keywords)
             for (keyword in effectiveKeywords) {
-                val regex = Regex("\\b${Regex.escape(keyword)}\\b", RegexOption.IGNORE_CASE)
+                val regex = cachedWordRegex(keyword)
                 val matches = regex.findAll(lower).count()
                 if (matches > 0) {
                     score += matches * (keyword.length + 5)
@@ -101,15 +118,7 @@ object MedicalQueryClassifier {
         val secondaryDiscipline = if (scoredDisciplines.size > 1) scoredDisciplines[1].first else null
 
         // 4. Clinical Entity Extraction (Base vocabulary + dynamic OTA additions)
-        val baseEntities = listOf(
-            "copd", "asthma", "pneumonia", "dka", "diabetic ketoacidosis", "aki", "acute kidney injury",
-            "ckd", "pph", "postpartum haemorrhage", "appendicitis", "cholecystitis", "stemi", "nstemi",
-            "heart failure", "atrial fibrillation", "stroke", "migraine", "epilepsy", "meningitis",
-            "cirrhosis", "pancreatitis", "pulmonary embolism", "dvt", "sepsis", "anaphylaxis",
-            "ace inhibitors", "metformin", "insulin", "adrenaline", "morphine", "amiodarone", "warfarin",
-            "apixaban", "heparin", "ceftriaxone", "vancomycin", "piperacillin", "salbutamol", "furosemide"
-        )
-        val candidateEntities = DynamicMedicalKnowledgeManager.augmentEntities(baseEntities)
+        val candidateEntities = DynamicMedicalKnowledgeManager.augmentEntities(BASE_ENTITIES)
         val detectedEntities = candidateEntities.filter { lower.contains(it) }
 
         return MedicalQueryClassification(
@@ -123,12 +132,15 @@ object MedicalQueryClassifier {
 
     private fun containsAnyWord(text: String, vararg keywords: String): Boolean {
         for (kw in keywords) {
-            val pattern = if (kw.contains(" ") || kw.contains("-")) {
-                Regex.escape(kw)
-            } else {
-                "\\b${Regex.escape(kw)}\\b"
+            val regex = wordRegexCache.getOrPut("kw:$kw") {
+                val pattern = if (kw.contains(" ") || kw.contains("-")) {
+                    Regex.escape(kw)
+                } else {
+                    "\\b${Regex.escape(kw)}\\b"
+                }
+                Regex(pattern, RegexOption.IGNORE_CASE)
             }
-            if (Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            if (regex.containsMatchIn(text)) {
                 return true
             }
         }

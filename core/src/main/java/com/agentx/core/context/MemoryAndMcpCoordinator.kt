@@ -186,6 +186,38 @@ object MemoryAndMcpCoordinator {
     }
 
     /**
+     * Immediately reconciles the uploaded RAG knowledge base documents into Tier 2 (RECENT) memory
+     * so documents uploaded in Settings ("RAG & connections") are immediately visible and usable.
+     */
+    suspend fun syncRagCapabilityToMemory(
+        memoryManager: DefaultLongTermMemoryManager?,
+        ragDocNames: List<String>
+    ) {
+        if (memoryManager == null) return
+        val active = if (ragDocNames.isNotEmpty()) {
+            listOf(
+                MemoryEntry(
+                    id = "cap_session_rag",
+                    type = MemoryType.RECENT,
+                    key = "cap_session_rag",
+                    content = "Knowledge Base RAG Documents (${ragDocNames.size}): ${ragDocNames.joinToString(", ")}.",
+                    tags = listOf("capability", "rag", "documents"),
+                    importance = 0.9f,
+                    source = "rag_doc",
+                    isUsableInCurrentChat = true
+                )
+            )
+        } else {
+            emptyList()
+        }
+        memoryManager.syncCapabilitiesSnapshot(
+            activeCapabilities = active,
+            remoteCapabilities = emptyList(),
+            managedKeyPrefix = "cap_session_rag"
+        )
+    }
+
+    /**
      * Connects or auto-upgrades an AgentX Serve LAN hub's `/mcp` endpoint when discovered/configured.
      */
     suspend fun connectOrUpgradeServeHubMcp(

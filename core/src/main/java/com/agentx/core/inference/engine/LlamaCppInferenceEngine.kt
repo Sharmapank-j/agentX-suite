@@ -155,6 +155,19 @@ class LlamaCppInferenceEngine(
             }
             val hasVision = imageBytes != null && (currentModel?.supportsVision == true || currentModel?.mmprojPath != null)
 
+            val stopSeqArray = if (request.stopSequences.isNotEmpty()) request.stopSequences.toTypedArray() else null
+            val tokenCallback = LlamaCppNativeBridge.TokenCallback { token ->
+                if (cancelled.get()) {
+                    false
+                } else {
+                    if (firstTokenTime == 0L) {
+                        firstTokenTime = System.currentTimeMillis()
+                    }
+                    trySend(GenerationEvent.Token(token))
+                    !cancelled.get()
+                }
+            }
+
             emitted = withContext(Dispatchers.IO) {
                 if (hasVision) {
                     LlamaCppNativeBridge.nativeGenerateMultimodalWithSampling(
@@ -169,69 +182,39 @@ class LlamaCppInferenceEngine(
                         minP = request.minP.coerceIn(0f, 1f),
                         repetitionPenalty = request.repetitionPenalty.coerceAtLeast(1.0f),
                         seed = request.seed,
-                        stopSequences = if (request.stopSequences.isNotEmpty()) request.stopSequences.toTypedArray() else null,
-                        callback = LlamaCppNativeBridge.TokenCallback { token ->
-                            if (cancelled.get()) {
-                                false
-                            } else {
-                                if (firstTokenTime == 0L) {
-                                    firstTokenTime = System.currentTimeMillis()
-                                }
-                                trySend(GenerationEvent.Token(token))
-                                !cancelled.get()
-                            }
-                        }
+                        stopSequences = stopSeqArray,
+                        callback = tokenCallback
                     )
                 } else if (!request.grammar.isNullOrBlank()) {
                     LlamaCppNativeBridge.nativeGenerateWithGrammar(
                         contextHandle = nativeHandle,
                         systemPrompt = request.systemPrompt,
                         userPrompt = request.prompt,
-                        maxTokens = request.maxTokens.coerceIn(1, 8192),
+                        maxTokens = request.maxTokens.coerceIn(1, 4096),
                         temperature = request.temperature.coerceIn(0f, 2f),
                         topP = request.topP.coerceIn(0.01f, 1.0f),
                         topK = request.topK.coerceAtLeast(1),
                         minP = request.minP.coerceIn(0f, 1f),
                         repetitionPenalty = request.repetitionPenalty.coerceAtLeast(1.0f),
                         seed = request.seed,
-                        stopSequences = if (request.stopSequences.isNotEmpty()) request.stopSequences.toTypedArray() else null,
+                        stopSequences = stopSeqArray,
                         grammar = request.grammar,
-                        callback = LlamaCppNativeBridge.TokenCallback { token ->
-                            if (cancelled.get()) {
-                                false
-                            } else {
-                                if (firstTokenTime == 0L) {
-                                    firstTokenTime = System.currentTimeMillis()
-                                }
-                                trySend(GenerationEvent.Token(token))
-                                !cancelled.get()
-                            }
-                        }
+                        callback = tokenCallback
                     )
                 } else {
                     LlamaCppNativeBridge.nativeGenerateWithSampling(
                         contextHandle = nativeHandle,
                         systemPrompt = request.systemPrompt,
                         userPrompt = request.prompt,
-                        maxTokens = request.maxTokens.coerceIn(1, 8192),
+                        maxTokens = request.maxTokens.coerceIn(1, 4096),
                         temperature = request.temperature.coerceIn(0f, 2f),
                         topP = request.topP.coerceIn(0.01f, 1.0f),
                         topK = request.topK.coerceAtLeast(1),
                         minP = request.minP.coerceIn(0f, 1.0f),
                         repetitionPenalty = request.repetitionPenalty.coerceAtLeast(1.0f),
                         seed = request.seed,
-                        stopSequences = if (request.stopSequences.isNotEmpty()) request.stopSequences.toTypedArray() else null,
-                        callback = LlamaCppNativeBridge.TokenCallback { token ->
-                            if (cancelled.get()) {
-                                false
-                            } else {
-                                if (firstTokenTime == 0L) {
-                                    firstTokenTime = System.currentTimeMillis()
-                                }
-                                trySend(GenerationEvent.Token(token))
-                                !cancelled.get()
-                            }
-                        }
+                        stopSequences = stopSeqArray,
+                        callback = tokenCallback
                     )
                 }
             }

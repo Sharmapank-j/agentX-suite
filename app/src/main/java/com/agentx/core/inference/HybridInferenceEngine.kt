@@ -1,5 +1,6 @@
 package com.agentx.core.inference
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -49,6 +50,7 @@ class HybridInferenceEngine(
                 if (hasCloudKey) {
                     var hasEmittedCloudToken = false
                     var cloudFailed = false
+                    var lastCloudError: GenerationEvent.Error? = null
 
                     try {
                         cloudEngine.generate(request).collect { event ->
@@ -63,22 +65,37 @@ class HybridInferenceEngine(
                                 is GenerationEvent.Error -> {
                                     if (!hasEmittedCloudToken) {
                                         cloudFailed = true
+                                        lastCloudError = event
                                     } else {
                                         emit(event)
                                     }
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         if (!hasEmittedCloudToken) {
                             cloudFailed = true
+                            lastCloudError = GenerationEvent.Error(e, e.message ?: "Cloud generation failed")
                         } else {
                             emit(GenerationEvent.Error(e, e.message ?: "Cloud generation failed"))
                         }
                     }
 
                     if (cloudFailed) {
-                        localEngine.generate(request).collect { emit(it) }
+                        val localLoaded = localEngine.getModelStatus().state == ModelLifecycleState.LOADED ||
+                            localEngine.getModelStatus().state == ModelLifecycleState.GENERATING
+                        if (!localLoaded && lastCloudError != null) {
+                            emit(
+                                GenerationEvent.Error(
+                                    lastCloudError!!.throwable,
+                                    "Cloud failed (${lastCloudError!!.message}) and no local GGUF fallback model is loaded."
+                                )
+                            )
+                        } else {
+                            localEngine.generate(request).collect { emit(it) }
+                        }
                     }
                 } else {
                     localEngine.generate(request).collect { emit(it) }

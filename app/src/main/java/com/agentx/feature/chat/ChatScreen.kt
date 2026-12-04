@@ -967,7 +967,7 @@ fun ChatScreen(
                             reverseLayout = false
                         ) {
                             val messages = state.messages
-                            items(messages.size) { index ->
+                            items(messages.size, key = { idx -> messages[idx].id }) { index ->
                                 val message = messages[index]
                                 val prevMessage = if (index > 0) messages[index - 1] else null
                                 val isSameRoleAsPrev = prevMessage?.role == message.role
@@ -2650,7 +2650,7 @@ fun ModelSwitcherBottomSheet(
                                 .fillMaxWidth()
                                 .heightIn(max = 280.dp)
                         ) {
-                            items(state.allModels) { model ->
+                            items(state.allModels, key = { it.id }) { model ->
                                 val isSelected = state.inferenceMode == InferenceMode.LOCAL_ONLY && model.id == state.activeModel?.id
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),

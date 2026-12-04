@@ -256,13 +256,18 @@ class VoiceController(
     }
 
     companion object {
+        private val SENTENCE_BOUNDARY_REGEX = Regex("[.!?](?:\\s+|$)")
+        private val THINK_BLOCK_REGEX = Regex("<think>[\\s\\S]*?</think>")
+        private val CODE_BLOCK_REGEX = Regex("```[\\s\\S]*?```")
+        private val MD_PUNCT_REGEX = Regex("[`*_>#]+")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
         fun extractCompletedSentences(buffer: String, alreadySpokenLength: Int): Pair<List<String>, Int> {
             if (alreadySpokenLength >= buffer.length) return emptyList<String>() to alreadySpokenLength
             val unconsumed = buffer.substring(alreadySpokenLength)
             val sentences = mutableListOf<String>()
             var cursor = 0
-            val boundary = Regex("[.!?](?:\\s+|$)")
-            for (match in boundary.findAll(unconsumed)) {
+            for (match in SENTENCE_BOUNDARY_REGEX.findAll(unconsumed)) {
                 val endIdx = match.range.last + 1
                 val s = unconsumed.substring(cursor, endIdx).trim()
                 if (s.isNotEmpty()) sentences.add(s)
@@ -273,10 +278,10 @@ class VoiceController(
 
         internal fun stripMarkdownForSpeech(raw: String): String {
             return raw
-                .replace(Regex("<think>[\\s\\S]*?</think>"), "")
-                .replace(Regex("```[\\s\\S]*?```"), " ")
-                .replace(Regex("[`*_>#]+"), " ")
-                .replace(Regex("\\s+"), " ")
+                .replace(THINK_BLOCK_REGEX, "")
+                .replace(CODE_BLOCK_REGEX, " ")
+                .replace(MD_PUNCT_REGEX, " ")
+                .replace(WHITESPACE_REGEX, " ")
                 .trim()
         }
     }

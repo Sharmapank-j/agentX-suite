@@ -46,13 +46,23 @@ data class OptimizedContext(
 object ContextAttentionManager {
 
     /**
-     * Fast token estimator based on BPE word-pieces and whitespace tokenization.
+     * Fast token estimator based on BPE word-pieces and whitespace tokenization
+     * with zero intermediate list or Regex allocations.
      */
     fun estimateTokens(text: String): Int {
         if (text.isBlank()) return 0
         val chars = text.length
-        val words = text.trim().split(Regex("\\s+")).size
-        // Conservative heuristic: ~3.8 characters per token or 1.33 tokens per word
+        var words = 0
+        var inWord = false
+        for (i in 0 until chars) {
+            if (text[i].isWhitespace()) {
+                inWord = false
+            } else if (!inWord) {
+                inWord = true
+                words++
+            }
+        }
+        // Conservative heuristic: ~4 characters per token or 1.33 tokens per word
         val charEstimate = (chars + 3) / 4
         val wordEstimate = (words * 4) / 3
         return max(charEstimate, wordEstimate)

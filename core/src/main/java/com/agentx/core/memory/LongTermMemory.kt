@@ -190,7 +190,7 @@ class DefaultLongTermMemoryManager(
     }
 
     override suspend fun search(query: MemoryQuery): List<MemoryEntry> = synchronized(lock) {
-        val queryTokens = query.query.lowercase().split(Regex("[^a-zA-Z0-9]+")).filter { it.isNotBlank() }
+        val queryTokens = tokenizeQuery(query.query)
         val now = System.currentTimeMillis()
 
         // Clean expired on read
@@ -245,7 +245,7 @@ class DefaultLongTermMemoryManager(
         recentLimit: Int = 6,
         remoteLimit: Int = 3
     ): ThreeTierMemorySnapshot {
-        val queryTokens = query.lowercase().split(Regex("[^a-zA-Z0-9]+")).filter { it.isNotBlank() }
+        val queryTokens = tokenizeQuery(query)
         val now = System.currentTimeMillis()
 
         return synchronized(lock) {
@@ -512,8 +512,7 @@ class DefaultLongTermMemoryManager(
         val text = statement.trim()
         val facts = mutableListOf<MemoryEntry>()
 
-        val nameRegex = Regex("(?i)(?:my name is|i am called|call me)\\s+([a-zA-Z]+)")
-        nameRegex.find(text)?.let {
+        NAME_REGEX.find(text)?.let {
             val name = it.groupValues[1]
             facts.add(
                 MemoryEntry(
@@ -527,8 +526,7 @@ class DefaultLongTermMemoryManager(
             )
         }
 
-        val preferenceRegex = Regex("(?i)i (?:prefer|like|always use)\\s+([a-zA-Z0-9\\s+#]+?)(?:\\.|,|!|$)")
-        preferenceRegex.find(text)?.let {
+        PREFERENCE_REGEX.find(text)?.let {
             val pref = it.groupValues[1].trim()
             if (pref.length in 3..60) {
                 facts.add(
@@ -543,8 +541,7 @@ class DefaultLongTermMemoryManager(
             }
         }
 
-        val studyRegex = Regex("(?i)i am (?:studying|a student of|working on)\\s+([a-zA-Z0-9\\s]+?)(?:\\.|,|!|$)")
-        studyRegex.find(text)?.let {
+        STUDY_REGEX.find(text)?.let {
             val subject = it.groupValues[1].trim()
             facts.add(
                 MemoryEntry(
@@ -557,8 +554,7 @@ class DefaultLongTermMemoryManager(
             )
         }
 
-        val goalRegex = Regex("(?i)my goal is (?:to\\s+)?([a-zA-Z0-9\\s]+?)(?:\\.|,|!|$)")
-        goalRegex.find(text)?.let {
+        GOAL_REGEX.find(text)?.let {
             val goal = it.groupValues[1].trim()
             facts.add(
                 MemoryEntry(
@@ -571,8 +567,7 @@ class DefaultLongTermMemoryManager(
             )
         }
 
-        val techRegex = Regex("(?i)i (?:code|program|develop|write)\\s+(?:in|using)\\s+([a-zA-Z0-9\\s+#]+?)(?:\\.|,|!|$)")
-        techRegex.find(text)?.let {
+        TECH_REGEX.find(text)?.let {
             val tech = it.groupValues[1].trim()
             facts.add(
                 MemoryEntry(
@@ -634,17 +629,18 @@ class DefaultLongTermMemoryManager(
         toolSummary: String?
     ): String {
         val stripped = assistantResponse
-            .replace(Regex("```[\\s\\S]*?```"), " ")
-            .replace(Regex("^>+\\s*Step \\d+:.*$", RegexOption.MULTILINE), "")
-            .replace(Regex("\\s+"), " ")
+            .replace(CODE_BLOCK_REGEX, " ")
+            .replace(STEP_TRACE_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         val bullets = assistantResponse.lines()
+            .asSequence()
             .map { it.trim() }
             .filter { (it.startsWith("- ") || it.startsWith("* ") || it.startsWith("• ")) && it.length > 8 }
             .take(2)
             .joinToString(" | ") { it.removePrefix("- ").removePrefix("* ").removePrefix("• ").take(90) }
         val leadSummary = stripped
-            .split(Regex("(?<=[.!?])\\s+"))
+            .split(SENTENCE_SPLIT_REGEX)
             .filter { it.length >= 12 }
             .take(2)
             .joinToString(" ")
@@ -655,8 +651,14 @@ class DefaultLongTermMemoryManager(
             bullets.isNotBlank() && leadSummary.length < 140 -> "$leadSummary ($bullets)"
             else -> leadSummary
         }.take(260)
-        val promptFocus = userPrompt.trim().replace(Regex("\\s+"), " ").take(65)
+        val promptFocus = userPrompt.trim().replace(WHITESPACE_REGEX, " ").take(65)
         return if (coreOutcome.isBlank()) "" else "Topic '$promptFocus': $coreOutcome"
+    }
+
+    private fun tokenizeQuery(query: String): List<String> {
+        val raw = TOKEN_SPLIT_REGEX.split(query.lowercase()).filter { it.isNotBlank() }
+        if (raw.size <= 1) return raw
+        return raw.filter { it !in MEMORY_STOP_WORDS }.distinct().ifEmpty { raw.distinct() }
     }
 
     private fun computeRelevanceScore(entry: MemoryEntry, queryTokens: List<String>, nowMs: Long): Float {
@@ -668,13 +670,24 @@ class DefaultLongTermMemoryManager(
 
         if (queryTokens.isEmpty()) return score.coerceIn(0f, 1.0f)
 
-        val entryContent = (entry.key + " " + entry.content + " " + entry.tags.joinToString(" ")).lowercase()
-        val matchedTokens = queryTokens.count { entryContent.contains(it) }
+        val entryTokens = TOKEN_SPLIT_REGEX
+            .split("${entry.key} ${entry.content} ${entry.tags.joinToString(" ")}".lowercase())
+            .filterTo(HashSet()) { it.isNotBlank() }
+        val keyLower = entry.key.lowercase()
 
-        if (matchedTokens == 0) return 0f
+        var matched = 0
+        var exactKeyHits = 0
+        for (tok in queryTokens) {
+            if (tok in entryTokens) {
+                matched++
+                if (keyLower.contains(tok)) exactKeyHits++
+            }
+        }
 
-        val matchRatio = matchedTokens.toFloat() / queryTokens.size
-        score += matchRatio * 0.5f
+        if (matched == 0) return 0f
+
+        val matchRatio = matched.toFloat() / queryTokens.size
+        score += matchRatio * 0.48f + (exactKeyHits * 0.04f).coerceAtMost(0.12f)
 
         // Recency boost (up to 0.1 for accessed within last 24h)
         val hoursSinceAccess = ((nowMs - entry.lastAccessedAtMs) / (1000 * 3600)).coerceAtLeast(0)
@@ -682,5 +695,23 @@ class DefaultLongTermMemoryManager(
         score += recencyBoost
 
         return score.coerceIn(0f, 1.0f)
+    }
+
+    private companion object {
+        val NAME_REGEX = Regex("(?i)(?:my name is|i am called|call me)\\s+([a-zA-Z]+)")
+        val PREFERENCE_REGEX = Regex("(?i)i (?:prefer|like|always use)\\s+([a-zA-Z0-9\\s+#]+?)(?:\\.|,|!|$)")
+        val STUDY_REGEX = Regex("(?i)i am (?:studying|a student of|working on)\\s+([a-zA-Z0-9\\s]+?)(?:\\.|,|!|$)")
+        val GOAL_REGEX = Regex("(?i)my goal is (?:to\\s+)?([a-zA-Z0-9\\s]+?)(?:\\.|,|!|$)")
+        val TECH_REGEX = Regex("(?i)i (?:code|program|develop|write)\\s+(?:in|using)\\s+([a-zA-Z0-9\\s+#]+?)(?:\\.|,|!|$)")
+        val CODE_BLOCK_REGEX = Regex("```[\\s\\S]*?```")
+        val STEP_TRACE_REGEX = Regex("^>+\\s*Step \\d+:.*$", RegexOption.MULTILINE)
+        val WHITESPACE_REGEX = Regex("\\s+")
+        val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?])\\s+")
+        val TOKEN_SPLIT_REGEX = Regex("[^a-zA-Z0-9]+")
+        val MEMORY_STOP_WORDS = setOf(
+            "the", "and", "for", "with", "that", "this", "from", "what", "when", "where", "how",
+            "are", "was", "were", "have", "has", "can", "will", "not", "you", "your", "my", "our",
+            "is", "it", "in", "on", "to", "of", "a", "an"
+        )
     }
 }

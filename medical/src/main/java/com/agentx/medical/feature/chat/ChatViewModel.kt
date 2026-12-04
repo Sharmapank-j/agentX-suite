@@ -199,7 +199,7 @@ class ChatViewModel(
     private val styleDepthFlow = combine(
         _selectedResponseStyle,
         _selectedAnswerDepth,
-        _attachedDocuments
+        ragEngine.indexedDocumentsFlow
     ) { style, depth, docs ->
         Triple(style, depth, docs)
     }
@@ -510,7 +510,12 @@ class ChatViewModel(
                 embedder = { chunk -> inferenceEngine.computeEmbedding(chunk) }
             )
             if (res.isSuccess) {
-                _attachedDocuments.value = ragEngine.indexedDocuments
+                val docs = ragEngine.indexedDocuments
+                _attachedDocuments.value = docs
+                com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                    memoryManager = memoryManager,
+                    ragDocNames = docs.map { it.second }
+                )
             }
         }
     }
@@ -518,7 +523,12 @@ class ChatViewModel(
     fun removeAttachedDocument(documentId: String) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             ragEngine.removeDocument(documentId)
-            _attachedDocuments.value = ragEngine.indexedDocuments
+            val docs = ragEngine.indexedDocuments
+            _attachedDocuments.value = docs
+            com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                memoryManager = memoryManager,
+                ragDocNames = docs.map { it.second }
+            )
         }
     }
 
@@ -1141,14 +1151,14 @@ Executes locally with peer-reviewed literature citations & zero LLM delay:
                 executeTool = { toolId, argsJson ->
                     when (toolId) {
                         "tool_public_literature" -> if (!isLocalOnlyMode && _publicLiteratureSearchEnabled.value) {
-                            val q = Regex("\"query\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1) ?: userPrompt
+                            val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
                             val res = com.agentx.core.agent.tools.web.WebSearchTool.search(q, 4).getOrDefault(emptyList())
                             com.agentx.core.agent.tools.web.WebSearchTool.formatCitationsMarkdown(res)
                         } else {
                             "Blocked: Live web/literature search is disabled in LOCAL_ONLY mode."
                         }
                         "tool_rag_search" -> {
-                            val q = Regex("\"query\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1) ?: userPrompt
+                            val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
                             val hits = ragEngine.retrieveRelevant(q, topK = 3) { inferenceEngine.computeEmbedding(it) }
                             ragEngine.formatCitationsForPrompt(hits)
                         }
@@ -1281,8 +1291,12 @@ Executes locally with peer-reviewed literature citations & zero LLM delay:
                         if (repetitionGuard.loopDetected) return@collect
                         if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
                         val shouldContinue = repetitionGuard.append(event.text)
-                        buffer.clear()
-                        buffer.append(repetitionGuard.cleanText())
+                        if (shouldContinue) {
+                            buffer.append(event.text)
+                        } else {
+                            buffer.clear()
+                            buffer.append(repetitionGuard.cleanText())
+                        }
                         tokenCount++
                         if (!shouldContinue) {
                             runCatching { inferenceEngine.stopGeneration() }
@@ -1361,8 +1375,11 @@ Executes locally with peer-reviewed literature citations & zero LLM delay:
                             kvCacheHitPercent = kvHitPct
                         )
                         val citationFooter = com.agentx.core.rag.RagDocumentIngestionHelper.formatCitationFooter(ragCitations)
+                        val finalCleanText = repetitionGuard.cleanText()
+                        buffer.clear()
+                        buffer.append(finalCleanText)
                         assistantMsg = assistantMsg.copy(
-                            content = buffer.toString() + citationFooter,
+                            content = finalCleanText + citationFooter,
                             tokenCount = count,
                             status = MessageStatus.COMPLETED
                         )

@@ -386,7 +386,7 @@ fun ModelsScreen(
                             )
                         }
 
-                        items(state.curatedModels) { curated ->
+                        items(state.curatedModels, key = { it.filename }) { curated ->
                             val isAlreadyInstalled = state.models.any { it.name.contains(curated.name.substringBefore(" ")) }
                             CuratedModelCard(
                                 model = curated,

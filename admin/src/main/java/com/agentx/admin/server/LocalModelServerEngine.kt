@@ -520,6 +520,9 @@ class LocalModelServerEngine(
     }
 
     companion object {
+        private val PARAMS_REGEX = Regex("(\\d+(\\.\\d+)?)[bB]")
+        private val QUANT_REGEX = Regex("Q\\d+_[A-Z0-9_]+")
+
         fun detectArchitecture(fileName: String): String {
             val lower = fileName.lowercase()
             return when {
@@ -537,7 +540,7 @@ class LocalModelServerEngine(
 
         fun detectParameters(fileName: String, fileSizeBytes: Long): String {
             val lower = fileName.lowercase()
-            val match = Regex("(\\d+(\\.\\d+)?)[bB]").find(lower)
+            val match = PARAMS_REGEX.find(lower)
             if (match != null) {
                 return match.groupValues[1] + "B"
             }
@@ -546,8 +549,7 @@ class LocalModelServerEngine(
 
         fun detectQuantization(fileName: String): String {
             val upper = fileName.uppercase()
-            val quantRegex = Regex("Q\\d+_[A-Z0-9_]+")
-            val match = quantRegex.find(upper)
+            val match = QUANT_REGEX.find(upper)
             return match?.value ?: if (upper.contains("FP16")) "FP16" else "Unknown"
         }
 

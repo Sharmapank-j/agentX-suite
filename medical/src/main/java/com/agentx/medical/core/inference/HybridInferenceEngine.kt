@@ -46,6 +46,7 @@ class HybridInferenceEngine(
                 if (hasCloudKey) {
                     var hasEmittedCloudToken = false
                     var cloudFailed = false
+                    var lastCloudError: GenerationEvent.Error? = null
 
                     try {
                         cloudEngine.generate(request).collect { event ->
@@ -60,6 +61,7 @@ class HybridInferenceEngine(
                                 is GenerationEvent.Error -> {
                                     if (!hasEmittedCloudToken) {
                                         cloudFailed = true
+                                        lastCloudError = event
                                     } else {
                                         send(event)
                                     }
@@ -71,13 +73,25 @@ class HybridInferenceEngine(
                     } catch (e: Exception) {
                         if (!hasEmittedCloudToken) {
                             cloudFailed = true
+                            lastCloudError = GenerationEvent.Error(e, e.message ?: "Cloud generation failed")
                         } else {
                             send(GenerationEvent.Error(e, e.message ?: "Cloud generation failed"))
                         }
                     }
 
                     if (cloudFailed) {
-                        localEngine.generate(request).collect { send(it) }
+                        val localLoaded = localEngine.getModelStatus().state == ModelLifecycleState.LOADED ||
+                            localEngine.getModelStatus().state == ModelLifecycleState.GENERATING
+                        if (!localLoaded && lastCloudError != null) {
+                            send(
+                                GenerationEvent.Error(
+                                    lastCloudError!!.throwable,
+                                    "Cloud failed (${lastCloudError!!.message}) and no local GGUF fallback model is loaded."
+                                )
+                            )
+                        } else {
+                            localEngine.generate(request).collect { send(it) }
+                        }
                     }
                 } else {
                     localEngine.generate(request).collect { send(it) }

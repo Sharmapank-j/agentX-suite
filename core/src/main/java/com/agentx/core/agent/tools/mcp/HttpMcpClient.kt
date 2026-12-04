@@ -101,8 +101,12 @@ class HttpMcpClient(
                 return@withContext Result.success(Unit)
             } catch (e: Exception) {
                 lastError = e
-                // Only retry version downgrade when server returned an HTTP/RPC protocol rejection; fail fast on socket errors
-                if (e is java.io.IOException && e.message?.contains("HTTP") != true) {
+                // Fail fast on network/connect timeouts or unreachable hosts without retrying older protocol versions
+                if (e is java.net.SocketTimeoutException ||
+                    e is java.net.ConnectException ||
+                    e is java.net.UnknownHostException ||
+                    (e is java.io.IOException && e.message?.contains("HTTP", ignoreCase = true) != true)
+                ) {
                     break
                 }
             }

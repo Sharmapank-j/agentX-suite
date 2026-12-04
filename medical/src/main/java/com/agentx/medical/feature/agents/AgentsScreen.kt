@@ -112,7 +112,7 @@ fun AgentsScreen(
                         label = { Text("All Roles") }
                     )
                 }
-                items(AgentRole.entries) { role ->
+                items(AgentRole.entries, key = { it.name }) { role ->
                     FilterChip(
                         selected = state.selectedRoleFilter == role,
                         onClick = { viewModel.setFilter(role) },
@@ -129,7 +129,7 @@ fun AgentsScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(state.agents) { agent ->
+                items(state.agents, key = { it.id }) { agent ->
                     AgentCard(
                         agent = agent,
                         onClick = { onNavigateToAgentBuilder(agent.id) }

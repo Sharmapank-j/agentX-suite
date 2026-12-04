@@ -37,17 +37,18 @@ object WebSearchTool {
         }
     }
 
+    private val LINK_REGEX = Regex(
+        """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val SNIPPET_REGEX = Regex(
+        """<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
     fun parseDuckDuckGoHtml(html: String, maxResults: Int = 5): List<SearchCitation> {
-        val linkRegex = Regex(
-            """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        )
-        val snippetRegex = Regex(
-            """<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        )
-        val links = linkRegex.findAll(html).toList()
-        val snippets = snippetRegex.findAll(html).toList()
+        val links = LINK_REGEX.findAll(html).toList()
+        val snippets = SNIPPET_REGEX.findAll(html).toList()
 
         return links.take(maxResults).mapIndexed { idx, match ->
             val rawHref = decodeHtmlEntities(match.groupValues[1].trim())
@@ -100,20 +101,27 @@ object WebPageReader {
         }
     }
 
+    private val SCRIPT_REGEX = Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
+    private val STYLE_REGEX = Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE)
+    private val NOSCRIPT_REGEX = Regex("<noscript[\\s\\S]*?</noscript>", RegexOption.IGNORE_CASE)
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     fun extractReadableText(html: String, maxChars: Int = 4000): String {
         val noScripts = html
-            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("<noscript[\\s\\S]*?</noscript>", RegexOption.IGNORE_CASE), " ")
+            .replace(SCRIPT_REGEX, " ")
+            .replace(STYLE_REGEX, " ")
+            .replace(NOSCRIPT_REGEX, " ")
         val cleaned = stripTags(noScripts)
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         return if (cleaned.length <= maxChars) cleaned else cleaned.take(maxChars) + "..."
     }
 }
 
+private val HTML_TAG_REGEX = Regex("<[^>]+>")
+
 internal fun stripTags(raw: String): String =
-    decodeHtmlEntities(raw.replace(Regex("<[^>]+>"), " "))
+    decodeHtmlEntities(raw.replace(HTML_TAG_REGEX, " "))
 
 internal fun decodeHtmlEntities(raw: String): String = raw
     .replace("&amp;", "&")

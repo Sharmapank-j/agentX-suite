@@ -41,6 +41,10 @@ class SettingsPreferencesManager(context: Context) {
         private const val KEY_DEFAULT_ANSWER_DEPTH = "default_answer_depth"
         private const val KEY_GPU_OFFLOAD = "gpu_offload_enabled"
         private const val KEY_GPU_LAYERS = "gpu_layers"
+        private val sharedJson = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
     }
 
     fun loadCloudConfig(): CloudModelConfig {
@@ -172,15 +176,14 @@ class SettingsPreferencesManager(context: Context) {
     fun loadUserProfile(): com.agentx.core.profile.UserProfile {
         val raw = prefs.getString("user_profile_json", null) ?: return com.agentx.core.profile.UserProfile()
         return try {
-            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                .decodeFromString(com.agentx.core.profile.UserProfile.serializer(), raw)
+            sharedJson.decodeFromString(com.agentx.core.profile.UserProfile.serializer(), raw)
         } catch (_: Exception) {
             com.agentx.core.profile.UserProfile()
         }
     }
 
     fun saveUserProfile(profile: com.agentx.core.profile.UserProfile) {
-        val serialized = kotlinx.serialization.json.Json.encodeToString(
+        val serialized = sharedJson.encodeToString(
             com.agentx.core.profile.UserProfile.serializer(),
             profile.copy(updatedAtMs = System.currentTimeMillis())
         )

@@ -31,6 +31,8 @@ class DiskBackedVectorStore(
 
     fun getDocumentNames(): Map<String, String> = synchronized(docNames) { docNames.toMap() }
 
+    fun getDocumentStats(): Map<String, Pair<Int, Int>> = delegate.getDocumentStats()
+
     suspend fun registerDocumentName(documentId: String, fileName: String) {
         mutex.withLock {
             synchronized(docNames) { docNames[documentId] = fileName }
@@ -67,11 +69,13 @@ class DiskBackedVectorStore(
         }
     }
 
+    override suspend fun clear() = clearAll()
+
     override suspend fun getChunkCount(): Int = delegate.getChunkCount()
 
     suspend fun clearAll() {
         mutex.withLock {
-            allChunks.keys.toList().forEach { delegate.deleteDocument(it) }
+            delegate.clear()
             allChunks.clear()
             synchronized(docNames) { docNames.clear() }
             persistLocked()

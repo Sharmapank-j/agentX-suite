@@ -186,7 +186,7 @@ class ChatViewModel(
         modelRepository.getActiveModel(),
         modelRepository.getAllModels(),
         _modelStatus,
-        _attachedDocuments
+        ragEngine.indexedDocumentsFlow
     ) { active, all, status, docs ->
         Pair(Triple(active, all, status), docs)
     }
@@ -531,7 +531,12 @@ class ChatViewModel(
                 embedder = { chunk -> inferenceEngine.computeEmbedding(chunk) }
             )
             if (res.isSuccess) {
-                _attachedDocuments.value = ragEngine.indexedDocuments
+                val docs = ragEngine.indexedDocuments
+                _attachedDocuments.value = docs
+                com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                    memoryManager = memoryManager,
+                    ragDocNames = docs.map { it.second }
+                )
             }
         }
     }
@@ -539,7 +544,12 @@ class ChatViewModel(
     fun removeAttachedDocument(documentId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             ragEngine.removeDocument(documentId)
-            _attachedDocuments.value = ragEngine.indexedDocuments
+            val docs = ragEngine.indexedDocuments
+            _attachedDocuments.value = docs
+            com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                memoryManager = memoryManager,
+                ragDocNames = docs.map { it.second }
+            )
         }
     }
 
@@ -1147,16 +1157,16 @@ Run directly offline without invoking the LLM:
                 executeTool = { toolId, argsJson ->
                     when (toolId) {
                         "tool_web_search" -> {
-                            val q = Regex("\"query\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1) ?: userPrompt
+                            val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
                             val res = com.agentx.core.agent.tools.web.WebSearchTool.search(q, 4).getOrDefault(emptyList())
                             com.agentx.core.agent.tools.web.WebSearchTool.formatCitationsMarkdown(res)
                         }
                         "tool_fetch_url" -> {
-                            val u = Regex("\"url\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1).orEmpty()
+                            val u = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "url", "")
                             com.agentx.core.agent.tools.web.WebPageReader.fetchReadableText(u).getOrElse { "Fetch error: ${it.message}" }
                         }
                         "tool_rag_search" -> {
-                            val q = Regex("\"query\"\\s*:\\s*\"([^\"]+)\"").find(argsJson)?.groupValues?.get(1) ?: userPrompt
+                            val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
                             val hits = ragEngine.retrieveRelevant(q, topK = 3) { inferenceEngine.computeEmbedding(it) }
                             ragEngine.formatCitationsForPrompt(hits)
                         }
@@ -1282,8 +1292,12 @@ Run directly offline without invoking the LLM:
                         if (repetitionGuard.loopDetected) return@collect
                         if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
                         val shouldContinue = repetitionGuard.append(event.text)
-                        buffer.clear()
-                        buffer.append(repetitionGuard.cleanText())
+                        if (shouldContinue) {
+                            buffer.append(event.text)
+                        } else {
+                            buffer.clear()
+                            buffer.append(repetitionGuard.cleanText())
+                        }
                         tokenCount++
                         if (!shouldContinue) {
                             runCatching { inferenceEngine.stopGeneration() }
@@ -1355,8 +1369,11 @@ Run directly offline without invoking the LLM:
                             kvCacheHitPercent = kvHitPct
                         )
                         val citationFooter = com.agentx.core.rag.RagDocumentIngestionHelper.formatCitationFooter(ragCitations)
+                        val finalCleanText = repetitionGuard.cleanText()
+                        buffer.clear()
+                        buffer.append(finalCleanText)
                         assistantMsg = assistantMsg.copy(
-                            content = buffer.toString() + citationFooter,
+                            content = finalCleanText + citationFooter,
                             tokenCount = completedTokens,
                             status = MessageStatus.COMPLETED,
                             ttftMs = calculatedTtft,

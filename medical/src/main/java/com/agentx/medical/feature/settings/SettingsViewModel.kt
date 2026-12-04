@@ -88,8 +88,14 @@ data class SettingsUiState(
     val mcpSyncEvents: List<McpSyncEvent> = emptyList(),
     val isMcpAutoUpdateEnabled: Boolean = true,
     val isMcpSyncing: Boolean = false,
-    val storedMemories: List<MemoryEntry> = emptyList()
+    val storedMemories: List<MemoryEntry> = emptyList(),
+    val ragDocuments: List<com.agentx.core.rag.RagDocumentSummary> = emptyList(),
+    val isIngestingRagDoc: Boolean = false,
+    val ragStatusMessage: String? = null
 ) {
+    val totalRagChunks: Int
+        get() = ragDocuments.sumOf { it.chunkCount }
+
     val instantMemories: List<MemoryEntry>
         get() = storedMemories.filter { it.resolvedTier == MemoryTier.INSTANT }
 
@@ -111,7 +117,8 @@ class SettingsViewModel(
     private val inferenceEngine: com.agentx.medical.core.inference.InferenceEngine? = null,
     private val memoryManager: com.agentx.core.memory.DefaultLongTermMemoryManager? = null,
     private val mcpRegistry: McpServerRegistry? = null,
-    private val conversationRepository: com.agentx.medical.data.repository.ConversationRepository? = null
+    private val conversationRepository: com.agentx.medical.data.repository.ConversationRepository? = null,
+    private val ragEngine: com.agentx.core.rag.RagEngine? = null
 ) : ViewModel() {
 
     private val _darkTheme = MutableStateFlow(preferencesManager?.loadDarkTheme() ?: true)
@@ -243,6 +250,16 @@ class SettingsViewModel(
     )
     private val _storedMemories = MutableStateFlow<List<MemoryEntry>>(emptyList())
     private val _isMcpSyncing = MutableStateFlow(false)
+    private val _isIngestingRagDoc = MutableStateFlow(false)
+    private val _ragStatusMessage = MutableStateFlow<String?>(null)
+
+    private val ragUiFlow = combine(
+        ragEngine?.documentsFlow ?: flowOf(emptyList()),
+        _isIngestingRagDoc,
+        _ragStatusMessage
+    ) { docs, ingesting, msg ->
+        Triple(docs, ingesting, msg)
+    }
 
     private data class McpUiState(
         val servers: List<McpServerDescriptor> = emptyList(),
@@ -269,8 +286,8 @@ class SettingsViewModel(
         combine(preferencesFlow, gatewayFlow) { prefs, gw -> Pair(prefs, gw) },
         executionFlow,
         combine(otaStateFlow, otaInstalledFlow, _userProfile) { st, inst, prof -> Triple(st, inst, prof) },
-        combine(mcpUiFlow, _storedMemories) { mcpUi, mems -> mcpUi to mems }
-    ) { (tools, permissions, executions), (prefs, gw), execState, (otaSt, otaInst, prof), (mcpUi, mems) ->
+        combine(mcpUiFlow, _storedMemories, ragUiFlow) { mcpUi, mems, ragUi -> Triple(mcpUi, mems, ragUi) }
+    ) { (tools, permissions, executions), (prefs, gw), execState, (otaSt, otaInst, prof), (mcpUi, mems, ragUi) ->
         SettingsUiState(
             tools = tools,
             permissions = permissions,
@@ -314,7 +331,10 @@ class SettingsViewModel(
             mcpSyncEvents = mcpUi.events,
             isMcpAutoUpdateEnabled = mcpUi.autoUpdate,
             isMcpSyncing = mcpUi.isSyncing,
-            storedMemories = mems
+            storedMemories = mems,
+            ragDocuments = ragUi.first,
+            isIngestingRagDoc = ragUi.second,
+            ragStatusMessage = ragUi.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -435,6 +455,73 @@ class SettingsViewModel(
     fun toggleMcpAutoUpdate(enabled: Boolean) {
         preferencesManager?.saveMcpAutoUpdateEnabled(enabled)
         mcpRegistry?.setGlobalAutoUpdate(enabled)
+    }
+
+    fun ingestRagDocuments(context: android.content.Context, uris: List<android.net.Uri>) {
+        if (uris.isEmpty() || ragEngine == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isIngestingRagDoc.value = true
+            var ingestedCount = 0
+            var totalChunksAdded = 0
+            var lastError: String? = null
+            try {
+                for (uri in uris) {
+                    val res = com.agentx.core.rag.RagDocumentIngestionHelper.ingestUri(
+                        context = context,
+                        uri = uri,
+                        ragEngine = ragEngine,
+                        embedder = { chunk -> inferenceEngine?.computeEmbedding(chunk) }
+                    )
+                    res.onSuccess { summary ->
+                        ingestedCount++
+                        totalChunksAdded += summary.chunkCount
+                    }.onFailure { err ->
+                        lastError = err.message
+                    }
+                }
+                com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                    memoryManager = memoryManager,
+                    ragDocNames = ragEngine.indexedDocuments.map { it.second }
+                )
+                _storedMemories.value = memoryManager?.getAll() ?: emptyList()
+                _ragStatusMessage.value = when {
+                    ingestedCount > 0 && lastError == null ->
+                        "Indexed $ingestedCount clinical document(s) ($totalChunksAdded chunks) locally for RAG."
+                    ingestedCount > 0 ->
+                        "Indexed $ingestedCount document(s) ($totalChunksAdded chunks); skipped error: $lastError"
+                    else ->
+                        "Document indexing failed: ${lastError ?: "Unsupported or unreadable file"}"
+                }
+            } finally {
+                _isIngestingRagDoc.value = false
+            }
+        }
+    }
+
+    fun removeRagDocument(documentId: String) {
+        if (ragEngine == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ragEngine.removeDocument(documentId)
+            com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                memoryManager = memoryManager,
+                ragDocNames = ragEngine.indexedDocuments.map { it.second }
+            )
+            _storedMemories.value = memoryManager?.getAll() ?: emptyList()
+            _ragStatusMessage.value = "Removed document from local RAG store."
+        }
+    }
+
+    fun clearAllRagDocuments() {
+        if (ragEngine == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ragEngine.clearAllDocuments()
+            com.agentx.core.context.MemoryAndMcpCoordinator.syncRagCapabilityToMemory(
+                memoryManager = memoryManager,
+                ragDocNames = emptyList()
+            )
+            _storedMemories.value = memoryManager?.getAll() ?: emptyList()
+            _ragStatusMessage.value = "Cleared all local RAG documents."
+        }
     }
 
     fun startLanDiscovery() {
@@ -771,10 +858,14 @@ class SettingsViewModel(
         }
     }
 
+    companion object {
+        private val backupJson = Json { ignoreUnknownKeys = true; isLenient = true }
+    }
+
     suspend fun importEncryptedBackup(bytes: ByteArray, passphrase: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val raw = com.agentx.core.security.EncryptedBackupCodec.decrypt(bytes, passphrase)
-            val bundle = Json { ignoreUnknownKeys = true }.decodeFromString(BackupBundle.serializer(), raw)
+            val bundle = backupJson.decodeFromString(BackupBundle.serializer(), raw)
             var memCount = 0
             if (bundle.memoriesJson.isNotBlank() && memoryManager != null) {
                 memCount = memoryManager.importJson(bundle.memoriesJson)

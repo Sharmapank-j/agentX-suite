@@ -57,7 +57,8 @@ class McpToolExecutorAdapter(
 
     override suspend fun execute(argumentsJson: String): ToolExecutionResult {
         return try {
-            val jsonElement = Json.parseToJsonElement(argumentsJson).jsonObject
+            val safeArgs = argumentsJson.trim().ifBlank { "{}" }
+            val jsonElement = MCP_ARG_JSON.parseToJsonElement(safeArgs).jsonObject
             client.callTool(definition.name, jsonElement)
         } catch (e: Exception) {
             ToolExecutionResult(
@@ -68,6 +69,10 @@ class McpToolExecutorAdapter(
                 error = "Failed to parse arguments for MCP tool '${definition.name}': ${e.message}"
             )
         }
+    }
+
+    private companion object {
+        val MCP_ARG_JSON = Json { ignoreUnknownKeys = true; isLenient = true }
     }
 }
 
@@ -192,19 +197,27 @@ class McpServerRegistry(
      */
     suspend fun reconcilePolicyAndMemory() = syncMutex.withLock {
         val remoteAllowed = isRemoteExecutionAllowed()
-        val current = _serverDescriptors.value.map { desc ->
+        val snapshot = _serverDescriptors.value
+        for (desc in snapshot) {
             val blocked = !desc.isLocal && !remoteAllowed
             val client = servers[desc.name]
             if (blocked) {
                 toolRegistry?.unregisterBySource(desc.name)
-            } else if (desc.isConnected && client != null) {
-                val defs = runCatching { client.listTools() }.getOrDefault(emptyList())
-                val adapters = defs.map { McpToolExecutorAdapter(it, client) }
-                toolRegistry?.replaceToolsForSource(desc.name, adapters)
+                updateDescriptorLocked(
+                    desc.copy(
+                        isConnected = false,
+                        isPolicyBlocked = true,
+                        errorMessage = "Parked in Remote Memory (LOCAL_ONLY privacy mode)"
+                    )
+                )
+            } else if (client != null && (!desc.isConnected || desc.isPolicyBlocked)) {
+                // Switching back from LOCAL_ONLY -> HYBRID (or recovering unblocked remote servers):
+                // perform full initialize + listTools + catalog upgrade check.
+                performSyncLocked(client, desc.endpointUrl, desc.isLocal, desc.autoUpdateEnabled)
+            } else if (client != null) {
+                updateDescriptorLocked(desc.copy(isPolicyBlocked = false))
             }
-            desc.copy(isPolicyBlocked = blocked)
         }
-        _serverDescriptors.value = current
         syncMemoryCapabilitiesLocked()
     }
 
@@ -368,7 +381,7 @@ class McpServerRegistry(
         val remoteCaps = mutableListOf<MemoryEntry>()
 
         for (desc in _serverDescriptors.value) {
-            val safeKey = "cap_mcp_${desc.name.replace("[^a-zA-Z0-9_]".toRegex(), "_")}"
+            val safeKey = "cap_mcp_${desc.name.replace(SAFE_KEY_REGEX, "_")}"
             val toolsSummary = if (desc.toolNames.isNotEmpty()) desc.toolNames.joinToString(", ") else "${desc.toolCount} tools"
             if (desc.isConnected && !desc.isPolicyBlocked) {
                 activeCaps.add(
@@ -445,5 +458,9 @@ class McpServerRegistry(
 
     private fun recordSyncEventLocked(event: McpSyncEvent) {
         _syncEvents.value = (listOf(event) + _syncEvents.value).take(25)
+    }
+
+    private companion object {
+        val SAFE_KEY_REGEX = Regex("[^a-zA-Z0-9_]")
     }
 }

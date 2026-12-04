@@ -1,5 +1,6 @@
 package com.agentx.core.inference
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -8,6 +9,8 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -85,6 +88,8 @@ class CloudInferenceEngine(
                 )
             )
             currentStatus = currentStatus.copy(state = ModelLifecycleState.LOADED)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             currentStatus = currentStatus.copy(state = ModelLifecycleState.ERROR, errorMessage = e.message)
             send(GenerationEvent.Error(e, e.message ?: "Cloud generation failed"))
@@ -143,6 +148,11 @@ class CloudInferenceEngine(
             """.trimIndent()
         } else ""
 
+        val stopsBlock = if (request.stopSequences.isNotEmpty()) {
+            val encodedStops = request.stopSequences.take(5).joinToString(",") { "\"${escapeJson(it)}\"" }
+            ",\n                    \"stopSequences\": [$encodedStops]"
+        } else ""
+
         val payload = """
             {
                 $systemBlock
@@ -157,7 +167,9 @@ class CloudInferenceEngine(
                 ],
                 "generationConfig": {
                     "temperature": ${request.temperature},
-                    "maxOutputTokens": ${request.maxTokens}
+                    "topP": ${request.topP},
+                    "topK": ${request.topK.coerceAtLeast(1)},
+                    "maxOutputTokens": ${request.maxTokens}$stopsBlock
                 }
             }
         """.trimIndent()
@@ -185,18 +197,20 @@ class CloudInferenceEngine(
                     val jsonStr = trimmed.removePrefix("data:").trim()
                     if (jsonStr.isNotBlank() && jsonStr != "[DONE]") {
                         try {
-                            val parsed = Json.parseToJsonElement(jsonStr).jsonObject
+                            val parsed = sharedJson.parseToJsonElement(jsonStr).jsonObject
                             val candidates = parsed["candidates"]?.jsonArray
                             val firstCand = candidates?.firstOrNull()?.jsonObject
                             val parts = firstCand
                                 ?.get("content")?.jsonObject
                                 ?.get("parts")?.jsonArray
 
-                            val text = parts?.firstOrNull()?.jsonObject
-                                ?.get("text")?.jsonPrimitive?.content
-
-                            if (!text.isNullOrEmpty()) {
-                                onToken(text)
+                            parts?.forEach { partEl ->
+                                val partObj = partEl.jsonObject
+                                val isThought = partObj["thought"]?.jsonPrimitive?.booleanOrNull == true
+                                val text = partObj["text"]?.jsonPrimitive?.contentOrNull
+                                if (!isThought && !text.isNullOrEmpty()) {
+                                    onToken(text)
+                                }
                             }
                             firstCand?.get("groundingMetadata")?.jsonObject
                                 ?.get("groundingChunks")?.jsonArray
@@ -400,6 +414,10 @@ class CloudInferenceEngine(
     }
 
     override fun getModelStatus(): ModelStatus = currentStatus
+
+    private companion object {
+        val sharedJson = Json { ignoreUnknownKeys = true; isLenient = true }
+    }
 
     private fun escapeJson(input: String): String {
         return input

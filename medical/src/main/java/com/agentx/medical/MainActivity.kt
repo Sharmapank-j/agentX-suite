@@ -104,7 +104,8 @@ class MainActivity : ComponentActivity() {
                         inferenceEngine = app.inferenceEngine,
                         memoryManager = app.memoryManager,
                         mcpRegistry = app.mcpServerRegistry,
-                        conversationRepository = app.conversationRepository
+                        conversationRepository = app.conversationRepository,
+                        ragEngine = app.ragEngine
                     ) as T
                 }
             }

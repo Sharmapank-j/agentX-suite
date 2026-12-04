@@ -222,9 +222,10 @@ $toolsBlock"""
  */
 object PlanParser {
     private val JSON_BLOCK_REGEX = Regex(
-        """```(?:json)?\s*(\{.*?\})\s*```""",
+        """```(?:json)?\s*(\{[\s\S]*?\})\s*```""",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
+    private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun parse(rawText: String): ExecutionPlan? {
         val jsonCandidate = JSON_BLOCK_REGEX.find(rawText)?.groupValues?.get(1)
@@ -233,8 +234,7 @@ object PlanParser {
             } ?: return null
 
         return try {
-            val json = Json { ignoreUnknownKeys = true; isLenient = true }
-            json.decodeFromString<ExecutionPlan>(jsonCandidate)
+            lenientJson.decodeFromString<ExecutionPlan>(jsonCandidate)
         } catch (_: Exception) {
             null
         }

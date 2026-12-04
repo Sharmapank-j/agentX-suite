@@ -459,9 +459,9 @@ class KtorAgentXServer(
         val memPair = runCatching {
             val lines = java.io.File("/proc/meminfo").readLines()
             val totalKb = lines.firstOrNull { it.startsWith("MemTotal:") }
-                ?.replace(Regex("[^0-9]"), "")?.toLongOrNull() ?: 0L
+                ?.replace(NON_DIGIT_REGEX, "")?.toLongOrNull() ?: 0L
             val availKb = lines.firstOrNull { it.startsWith("MemAvailable:") }
-                ?.replace(Regex("[^0-9]"), "")?.toLongOrNull() ?: 0L
+                ?.replace(NON_DIGIT_REGEX, "")?.toLongOrNull() ?: 0L
             if (totalKb > 0L) (totalKb / 1024L) to (availKb / 1024L) else null
         }.getOrNull()
         val runtime = Runtime.getRuntime()
@@ -1085,7 +1085,7 @@ class KtorAgentXServer(
             val explicitMultiStep = json["multi_step"]?.jsonPrimitive?.booleanOrNull
             val isComplexGoal = taskPrompt.length >= 80 ||
                 maxTokens > 128 ||
-                Regex("\\b(analyze|compare|research|plan|design|review|audit|architecture|differential)\\b", RegexOption.IGNORE_CASE).containsMatchIn(taskPrompt)
+                COMPLEX_GOAL_REGEX.containsMatchIn(taskPrompt)
             val runThreeStage = role == "SUPERVISOR" && customSystem == null &&
                 (explicitMultiStep == true || (explicitMultiStep == null && isComplexGoal))
 
@@ -1342,5 +1342,13 @@ class KtorAgentXServer(
             }
         } catch (_: Exception) {}
         return "127.0.0.1"
+    }
+
+    private companion object {
+        val NON_DIGIT_REGEX = Regex("[^0-9]")
+        val COMPLEX_GOAL_REGEX = Regex(
+            "\\b(analyze|compare|research|plan|design|review|audit|architecture|differential)\\b",
+            RegexOption.IGNORE_CASE
+        )
     }
 }
