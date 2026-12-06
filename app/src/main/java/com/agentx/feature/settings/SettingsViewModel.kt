@@ -92,6 +92,7 @@ data class SettingsUiState(
     val mcpSyncEvents: List<McpSyncEvent> = emptyList(),
     val isMcpAutoUpdateEnabled: Boolean = true,
     val isMcpSyncing: Boolean = false,
+    val mcpPreviewText: String? = null,
     val storedMemories: List<MemoryEntry> = emptyList(),
     val pairingCodeInput: String = "",
     val isPairing: Boolean = false,
@@ -146,6 +147,7 @@ class SettingsViewModel(
     private val _modelStatus = MutableStateFlow(inferenceEngine?.getModelStatus() ?: ModelStatus(ModelLifecycleState.NOT_LOADED))
     private val _storedMemories = MutableStateFlow<List<MemoryEntry>>(emptyList())
     private val _isMcpSyncing = MutableStateFlow(false)
+    private val _mcpPreviewText = MutableStateFlow<String?>(null)
     private val _isIngestingRagDoc = MutableStateFlow(false)
     private val _ragStatusMessage = MutableStateFlow<String?>(null)
     private val _cloudConfig = MutableStateFlow(
@@ -279,16 +281,18 @@ class SettingsViewModel(
         val servers: List<McpServerDescriptor> = emptyList(),
         val events: List<McpSyncEvent> = emptyList(),
         val autoUpdate: Boolean = true,
-        val isSyncing: Boolean = false
+        val isSyncing: Boolean = false,
+        val previewText: String? = null
     )
 
     private val mcpUiFlow = combine(
         mcpRegistry?.serverDescriptors ?: flowOf(emptyList()),
         mcpRegistry?.syncEvents ?: flowOf(emptyList()),
         mcpRegistry?.isAutoUpdateEnabled ?: flowOf(preferencesManager?.loadMcpAutoUpdateEnabled() ?: true),
-        _isMcpSyncing
-    ) { servers, events, autoUpd, syncing ->
-        McpUiState(servers, events, autoUpd, syncing)
+        _isMcpSyncing,
+        _mcpPreviewText
+    ) { servers, events, autoUpd, syncing, preview ->
+        McpUiState(servers, events, autoUpd, syncing, preview)
     }
 
     private data class RuntimeSubsystemState(
@@ -388,6 +392,7 @@ class SettingsViewModel(
             mcpSyncEvents = runtime.mcpUi.events,
             isMcpAutoUpdateEnabled = runtime.mcpUi.autoUpdate,
             isMcpSyncing = runtime.mcpUi.isSyncing,
+            mcpPreviewText = runtime.mcpUi.previewText,
             storedMemories = runtime.memories,
             pairingCodeInput = _pairingCodeInput.value,
             isPairing = _isPairing.value,
@@ -411,6 +416,46 @@ class SettingsViewModel(
             val list = memoryManager?.getAll() ?: emptyList()
             _storedMemories.value = list
         }
+    }
+
+    fun toggleServerAutoUpdate(serverName: String, enabled: Boolean) {
+        mcpRegistry?.setServerAutoUpdate(serverName, enabled)
+    }
+
+    fun pingMcpServer(serverName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = mcpRegistry?.pingServer(serverName)
+            _mcpPreviewText.value = res?.fold(
+                onSuccess = { ms -> "[$serverName] PING OK (${ms}ms)" },
+                onFailure = { err -> "[$serverName] PING FAILED: ${err.message}" }
+            )
+        }
+    }
+
+    fun inspectMcpResource(serverName: String, uri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = mcpRegistry?.readResource(serverName, uri)
+            _mcpPreviewText.value = res?.fold(
+                onSuccess = { c -> "Resource ${c.uri} (${c.mimeType ?: "text/plain"}):\n${c.text ?: c.blob ?: "(empty)"}" },
+                onFailure = { err -> "Resource error ($uri): ${err.message}" }
+            )
+        }
+    }
+
+    fun inspectMcpPrompt(serverName: String, promptName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = mcpRegistry?.getPrompt(serverName, promptName)
+            _mcpPreviewText.value = res?.fold(
+                onSuccess = { msgs ->
+                    "Prompt '$promptName':\n" + msgs.joinToString("\n") { "${it.role}: ${it.content}" }
+                },
+                onFailure = { err -> "Prompt error ($promptName): ${err.message}" }
+            )
+        }
+    }
+
+    fun dismissMcpPreview() {
+        _mcpPreviewText.value = null
     }
 
     fun clearAllMemories() {

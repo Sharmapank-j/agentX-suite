@@ -1226,7 +1226,6 @@ Executes locally with peer-reviewed literature citations & zero LLM delay:
         } catch (_: Exception) {
             com.agentx.core.memory.ThreeTierMemorySnapshot()
         }
-        val memoryContextBlock = memoryManager?.formatThreeTierForPrompt(threeTierMemories).orEmpty()
 
         val webLitBlock = if (!isLocalOnlyMode && _publicLiteratureSearchEnabled.value) {
             _liveMetrics.value = _liveMetrics.value.copy(isLive = true, phaseLabel = "Searching public literature...")
@@ -1243,8 +1242,8 @@ Executes locally with peer-reviewed literature citations & zero LLM delay:
         val extendedConfig = ExtendedModelConfig.parse(activeModelConfig?.capabilityProfile)
         val maxContext = (activeModelConfig?.contextLength ?: 3840).coerceIn(512, 8192)
 
-        // Augment current user prompt with per-turn specialty focus, triage urgency, RAG citations, memory, and style/depth anchors
-        val baseUserPrompt = listOf(memoryContextBlock, ragContextBlock, webLitBlock, if (memoryContextBlock.isNotBlank() || ragContextBlock.isNotBlank() || webLitBlock.isNotBlank()) "Clinical Question: $userPrompt" else userPrompt)
+        // Augment current user prompt with per-turn specialty focus, triage urgency, RAG citations, and style/depth anchors
+        val baseUserPrompt = listOf(ragContextBlock, webLitBlock, if (ragContextBlock.isNotBlank() || webLitBlock.isNotBlank()) "Clinical Question: $userPrompt" else userPrompt)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
         val augmentedUserPrompt = MedicalPromptBuilder.augmentUserPrompt(
@@ -1254,24 +1253,33 @@ Executes locally with peer-reviewed literature citations & zero LLM delay:
             classification = classification
         )
 
-        val estimatedSystemTokens = ContextManager.estimateTokens(synthesizedSystemPrompt)
-        val estimatedUserTokens = ContextManager.estimateTokens(augmentedUserPrompt)
+        val estimatedSystemTokens = com.agentx.core.context.ContextAttentionManager.estimateTokens(synthesizedSystemPrompt)
+        val estimatedUserTokens = com.agentx.core.context.ContextAttentionManager.estimateTokens(augmentedUserPrompt)
         val maxOutputTokens = MedicalPromptBuilder.computeMaxTokens(
             depth = depth,
             contextLength = maxContext,
             estimatedPromptTokens = estimatedSystemTokens + estimatedUserTokens
         )
 
-        val contextualPrompt = ContextManager.buildPromptWithContext(
-            systemPrompt = null, // Formatted in native chat template
-            history = historyMessages,
+        val contextMessages = historyMessages.map { msg ->
+            com.agentx.core.context.ContextMessage(
+                id = msg.id,
+                role = if (msg.role == MessageRole.USER) "user" else "assistant",
+                senderName = msg.senderName,
+                content = msg.content
+            )
+        }
+        val contextualPrompt = com.agentx.core.context.ContextAttentionManager.buildOptimizedPrompt(
+            systemPrompt = null, // System instructions are passed via InferenceRequest.systemPrompt to keep native KV prefix cache intact
+            history = contextMessages,
             currentPrompt = augmentedUserPrompt,
-            budget = ContextBudget(
+            budget = com.agentx.core.context.AttentionBudget(
                 maxContextTokens = maxContext,
                 maxOutputTokens = maxOutputTokens,
-                reservedTokens = 64
-            )
-        )
+                safetyMarginTokens = 64
+            ),
+            threeTierSnapshot = threeTierMemories
+        ).fullPrompt
 
         val baseTemp = activeModelConfig?.temperature ?: agent?.temperature ?: 0.7f
         val tunedTemp = when (style) {

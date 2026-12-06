@@ -97,6 +97,14 @@ data class McpResource(
 )
 
 @Serializable
+data class McpResourceTemplate(
+    val uriTemplate: String,
+    val name: String,
+    val description: String? = null,
+    val mimeType: String? = null
+)
+
+@Serializable
 data class McpResourceContent(
     val uri: String,
     val mimeType: String? = null,

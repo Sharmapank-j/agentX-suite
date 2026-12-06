@@ -228,13 +228,6 @@ class AgentXMedicalApplication : Application() {
             ).handle(req)
         }
         coreToolRegistry = com.agentx.core.agent.tools.ToolRegistry()
-        val localMcpClient = com.agentx.core.agent.tools.LocalMcpClient(
-            serverName = "AgentX-Medical-Embedded-MCP",
-            initialTools = com.agentx.core.agent.actions.BuiltInAgentToolkitFactory.buildCoreExecutors(
-                memoryManager = memoryManager,
-                ragEngine = ragEngine
-            )
-        )
         mcpServerRegistry = com.agentx.core.agent.tools.mcp.McpServerRegistry(
             toolRegistry = coreToolRegistry,
             memoryManager = memoryManager,
@@ -242,6 +235,14 @@ class AgentXMedicalApplication : Application() {
                 hybridInferenceEngine.inferenceMode != com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY
             },
             onEndpointsChanged = { endpoints -> preferencesManager.saveMcpEndpoints(endpoints) }
+        )
+        val localMcpClient = com.agentx.core.agent.tools.LocalMcpClient(
+            serverName = "AgentX-Medical-Embedded-MCP",
+            initialTools = com.agentx.core.agent.actions.BuiltInAgentToolkitFactory.buildCoreExecutors(
+                memoryManager = memoryManager,
+                ragEngine = ragEngine,
+                mcpRegistry = mcpServerRegistry
+            )
         )
         mcpServerRegistry.setGlobalAutoUpdate(preferencesManager.loadMcpAutoUpdateEnabled())
         appScope.launch {

@@ -18,9 +18,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * JSON-RPC 2.0 Model Context Protocol (MCP) server handler embedded inside AgentX Serve.
@@ -49,7 +52,7 @@ class ServeMcpHandler(
         return "1.5.0-$loadedTag$cloudTag-ota$otaCount"
     }
 
-    fun handleRpc(bodyText: String): Pair<Int, String> {
+    suspend fun handleRpc(bodyText: String): Pair<Int, String> {
         val parsedObj = try {
             json.parseToJsonElement(bodyText).jsonObject
         } catch (e: Exception) {
@@ -83,6 +86,7 @@ class ServeMcpHandler(
             "tools/list" -> handleToolsList(request)
             "tools/call" -> handleToolsCall(request)
             "resources/list" -> handleResourcesList(request)
+            "resources/templates/list" -> handleResourceTemplatesList(request)
             "resources/read" -> handleResourcesRead(request)
             "prompts/list" -> handlePromptsList(request)
             "prompts/get" -> handlePromptsGet(request)
@@ -153,6 +157,40 @@ class ServeMcpHandler(
             name = "serve_ota_catalog",
             description = "Inspect available and installed OTA clinical/skill upgrade packages hosted on this AgentX Serve hub."
         ))
+        add(toolSchemaObj(
+            name = "serve_list_models",
+            description = "List curated and on-disk GGUF models managed by AgentX Serve with load and quantization status.",
+            propertiesBlock = buildJsonObject {
+                putJsonObject("filter") {
+                    put("type", "string")
+                    put("description", "Optional filter: all, loaded, or downloaded")
+                    put("enum", buildJsonArray {
+                        add(JsonPrimitive("all"))
+                        add(JsonPrimitive("loaded"))
+                        add(JsonPrimitive("downloaded"))
+                    })
+                }
+            }
+        ))
+        add(toolSchemaObj(
+            name = "serve_run_completion",
+            description = "Run a synchronous local completion on the GGUF model currently loaded in AgentX Serve.",
+            propertiesBlock = buildJsonObject {
+                putJsonObject("prompt") {
+                    put("type", "string")
+                    put("description", "Prompt text to evaluate on Serve local GGUF engine")
+                }
+                putJsonObject("max_tokens") {
+                    put("type", "integer")
+                    put("description", "Optional token budget (16..1024, default 256)")
+                }
+                putJsonObject("temperature") {
+                    put("type", "number")
+                    put("description", "Optional sampling temperature (0.0..1.5, default 0.3)")
+                }
+            },
+            required = listOf("prompt")
+        ))
         if (cloudGateway.isConfigured || servingModeProvider() != ServingMode.LOCAL_MODEL) {
             add(toolSchemaObj(
                 name = "serve_cloud_route",
@@ -161,18 +199,24 @@ class ServeMcpHandler(
         }
     }
 
-    private fun toolSchemaObj(name: String, description: String): JsonObject = buildJsonObject {
+    private fun toolSchemaObj(
+        name: String,
+        description: String,
+        propertiesBlock: JsonObject = buildJsonObject {},
+        required: List<String> = emptyList()
+    ): JsonObject = buildJsonObject {
         put("name", name)
         put("description", description)
         put("inputSchema", buildJsonObject {
             put("type", "object")
-            put("properties", buildJsonObject {})
-            put("required", buildJsonArray {})
+            put("properties", propertiesBlock)
+            put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
         })
     }
 
-    private fun handleToolsCall(request: McpRequest): McpResponse {
+    private suspend fun handleToolsCall(request: McpRequest): McpResponse {
         val toolName = request.params?.get("name")?.jsonPrimitive?.contentOrNull ?: ""
+        val arguments = request.params?.get("arguments")?.let { runCatching { it.jsonObject }.getOrNull() }
         val telemetry = telemetryProvider()
         val mode = servingModeProvider()
         val thermal = thermalManager?.refresh()
@@ -187,7 +231,7 @@ class ServeMcpHandler(
                 appendLine("Available Local Models (${localEngine.allAvailableModels.size}): ${localEngine.allAvailableModels.joinToString { it.id }}")
             }.trim()
 
-            "serve_telemetry" -> buildString {
+            "serve_telemetry", "serve_device_telemetry" -> buildString {
                 appendLine("Requests Served: ${telemetry.requestsServed}")
                 appendLine("Tokens Emitted: ${telemetry.tokensEmitted}")
                 appendLine("Last Speed: ${"%.2f".format(telemetry.lastTokensPerSec)} tok/s")
@@ -195,6 +239,46 @@ class ServeMcpHandler(
                 appendLine("Thermal: ${thermal?.temperatureCelsius ?: 34.0f} C (${thermal?.status?.name ?: "OPTIMAL"})")
                 appendLine("Battery: ${thermal?.batteryPct ?: 85}% (charging=${thermal?.isCharging ?: true})")
             }.trim()
+
+            "serve_list_models" -> {
+                val filter = arguments?.get("filter")?.jsonPrimitive?.contentOrNull?.lowercase() ?: "all"
+                val models = localEngine.allAvailableModels.filter { model ->
+                    when (filter) {
+                        "loaded" -> model.isLoaded || model.id == localEngine.activeModel.id && localEngine.status == LocalModelStatus.LOADED
+                        "downloaded" -> !model.filePath.isNullOrBlank()
+                        else -> true
+                    }
+                }
+                if (models.isEmpty()) {
+                    "No Serve GGUF models match filter '$filter'."
+                } else {
+                    models.joinToString("\n") { m ->
+                        val activeMark = if (m.id == localEngine.activeModel.id) "*" else "-"
+                        "$activeMark ${m.id}: ${m.name} [${m.quantization}] | file=${m.filePath != null} | loaded=${m.isLoaded}"
+                    }
+                }
+            }
+
+            "serve_run_completion" -> {
+                val prompt = arguments?.get("prompt")?.jsonPrimitive?.contentOrNull?.trim()
+                if (prompt.isNullOrBlank()) {
+                    "Error: 'prompt' is required for serve_run_completion."
+                } else if (localEngine.status != LocalModelStatus.LOADED && localEngine.activeModel.filePath == null) {
+                    "Error: No local GGUF model is loaded or staged on AgentX Serve (${localEngine.status.name})."
+                } else {
+                    val maxTokens = (arguments["max_tokens"]?.jsonPrimitive?.intOrNull ?: 256).coerceIn(16, 1024)
+                    val temperature = (arguments["temperature"]?.jsonPrimitive?.floatOrNull ?: 0.3f).coerceIn(0f, 1.5f)
+                    runCatching {
+                        localEngine.generateCompletionSync(
+                            prompt = prompt,
+                            maxTokens = maxTokens,
+                            temperature = temperature
+                        ).ifBlank { "(empty completion)" }
+                    }.getOrElse { err ->
+                        "Error executing Serve completion: ${err.message}"
+                    }
+                }
+            }
 
             "serve_ota_catalog" -> {
                 val installed = otaRegistry?.listInstalled().orEmpty()
@@ -250,6 +334,34 @@ class ServeMcpHandler(
                         put("description", "Current AgentX Serve model and hardware telemetry summary")
                         put("mimeType", "text/plain")
                     })
+                    add(buildJsonObject {
+                        put("uri", "agentx://serve/models")
+                        put("name", "Serve Model Catalog")
+                        put("description", "Discovered and curated GGUF models available on AgentX Serve")
+                        put("mimeType", "application/json")
+                    })
+                    add(buildJsonObject {
+                        put("uri", "agentx://serve/metrics")
+                        put("name", "Serve Live Metrics")
+                        put("description", "Gateway throughput, KV cache hit rate, thermal status, and battery telemetry")
+                        put("mimeType", "application/json")
+                    })
+                })
+            }
+        )
+    }
+
+    private fun handleResourceTemplatesList(request: McpRequest): McpResponse {
+        return McpResponse(
+            id = request.id,
+            result = buildJsonObject {
+                put("resourceTemplates", buildJsonArray {
+                    add(buildJsonObject {
+                        put("uriTemplate", "agentx://serve/models/{id}")
+                        put("name", "Serve Model Spec")
+                        put("description", "Inspect metadata for a specific GGUF model id")
+                        put("mimeType", "application/json")
+                    })
                 })
             }
         )
@@ -258,14 +370,64 @@ class ServeMcpHandler(
     private fun handleResourcesRead(request: McpRequest): McpResponse {
         val uri = request.params?.get("uri")?.jsonPrimitive?.contentOrNull ?: "agentx://serve/status"
         val telemetry = telemetryProvider()
-        val content = "Serve v${currentServerVersion()} | mode=${servingModeProvider().name} | model=${localEngine.activeModel.name} (${localEngine.status.name}) | reqs=${telemetry.requestsServed}"
+        val thermal = thermalManager?.refresh()
+        val (mimeType, content) = when {
+            uri == "agentx://serve/models" -> "application/json" to json.encodeToString(
+                buildJsonObject {
+                    put("activeModelId", localEngine.activeModel.id)
+                    put("status", localEngine.status.name)
+                    put("models", buildJsonArray {
+                        localEngine.allAvailableModels.forEach { m ->
+                            add(buildJsonObject {
+                                put("id", m.id)
+                                put("name", m.name)
+                                put("quantization", m.quantization)
+                                put("isLoaded", m.isLoaded)
+                                put("hasFile", !m.filePath.isNullOrBlank())
+                            })
+                        }
+                    })
+                }
+            )
+            uri == "agentx://serve/metrics" -> "application/json" to json.encodeToString(
+                buildJsonObject {
+                    put("requestsServed", telemetry.requestsServed)
+                    put("tokensEmitted", telemetry.tokensEmitted)
+                    put("lastTokensPerSec", telemetry.lastTokensPerSec)
+                    put("lastKvCacheHitPct", telemetry.lastKvCacheHitPct)
+                    put("thermalCelsius", thermal?.temperatureCelsius ?: 34.0f)
+                    put("batteryPct", thermal?.batteryPct ?: 85)
+                }
+            )
+            uri.startsWith("agentx://serve/models/") -> {
+                val modelId = uri.removePrefix("agentx://serve/models/")
+                val match = localEngine.allAvailableModels.firstOrNull { it.id == modelId }
+                if (match == null) {
+                    return McpResponse(
+                        id = request.id,
+                        error = McpError(-32602, "Unknown Serve model resource: $uri")
+                    )
+                }
+                "application/json" to json.encodeToString(
+                    buildJsonObject {
+                        put("id", match.id)
+                        put("name", match.name)
+                        put("quantization", match.quantization)
+                        put("memoryFootprintMb", match.memoryFootprintMb)
+                        put("isLoaded", match.isLoaded)
+                        put("hasFile", !match.filePath.isNullOrBlank())
+                    }
+                )
+            }
+            else -> "text/plain" to "Serve v${currentServerVersion()} | mode=${servingModeProvider().name} | model=${localEngine.activeModel.name} (${localEngine.status.name}) | reqs=${telemetry.requestsServed}"
+        }
         return McpResponse(
             id = request.id,
             result = buildJsonObject {
                 put("contents", buildJsonArray {
                     add(buildJsonObject {
                         put("uri", uri)
-                        put("mimeType", "text/plain")
+                        put("mimeType", mimeType)
                         put("text", content)
                     })
                 })
@@ -283,6 +445,17 @@ class ServeMcpHandler(
                         put("description", "Audit Edge Gateway model health, memory headroom, and GPU acceleration readiness.")
                         put("arguments", buildJsonArray {})
                     })
+                    add(buildJsonObject {
+                        put("name", "serve_model_routing_advice")
+                        put("description", "Recommend optimal local GGUF vs cloud relay routing given current thermal/KV state.")
+                        put("arguments", buildJsonArray {
+                            add(buildJsonObject {
+                                put("name", "workload")
+                                put("description", "Workload profile (e.g. clinical, code, summarization)")
+                                put("required", false)
+                            })
+                        })
+                    })
                 })
             }
         )
@@ -290,6 +463,14 @@ class ServeMcpHandler(
 
     private fun handlePromptsGet(request: McpRequest): McpResponse {
         val name = request.params?.get("name")?.jsonPrimitive?.contentOrNull ?: "serve_device_audit"
+        val args = request.params?.get("arguments")?.let { runCatching { it.jsonObject }.getOrNull() }
+        val promptText = when (name) {
+            "serve_model_routing_advice" -> {
+                val workload = args?.get("workload")?.jsonPrimitive?.contentOrNull?.ifBlank { "general" } ?: "general"
+                "Evaluate Serve routing for '$workload' workload: compare serve_model_status (${localEngine.activeModel.name}), serve_telemetry, and serve_cloud_route headroom."
+            }
+            else -> "Inspect serve_model_status and serve_telemetry, then report GPU/RAM headroom and latency health."
+        }
         return McpResponse(
             id = request.id,
             result = buildJsonObject {
@@ -299,7 +480,7 @@ class ServeMcpHandler(
                         put("role", "user")
                         put("content", buildJsonObject {
                             put("type", "text")
-                            put("text", "Inspect serve_model_status and serve_telemetry, then report GPU/RAM headroom and latency health.")
+                            put("text", promptText)
                         })
                     })
                 })

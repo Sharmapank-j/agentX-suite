@@ -217,6 +217,18 @@ object MemoryAndMcpCoordinator {
         )
     }
 
+    /** Builds the normalized `/mcp` endpoint URL from an AgentX Serve base URL. */
+    fun buildServeMcpUrl(gatewayBaseUrl: String): String {
+        val cleanBase = gatewayBaseUrl.trim().trimEnd('/')
+            .removeSuffix("/v1")
+            .trimEnd('/')
+        return if (cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
+            "$cleanBase/mcp"
+        } else {
+            ""
+        }
+    }
+
     /**
      * Connects or auto-upgrades an AgentX Serve LAN hub's `/mcp` endpoint when discovered/configured.
      */
@@ -226,11 +238,8 @@ object MemoryAndMcpCoordinator {
         apiKey: String
     ) {
         val registry = mcpRegistry ?: return
-        val cleanBase = gatewayBaseUrl.trim().trimEnd('/')
-            .removeSuffix("/v1")
-            .trimEnd('/')
-        if (!cleanBase.startsWith("http://") && !cleanBase.startsWith("https://")) return
-        val mcpUrl = "$cleanBase/mcp"
+        val mcpUrl = buildServeMcpUrl(gatewayBaseUrl)
+        if (mcpUrl.isBlank()) return
         val effectiveKey = apiKey.trim().ifBlank { "ax-master-serve-key" }
         registry.registerOrUpgradeEndpoint(
             McpServerEndpointConfig(
@@ -247,7 +256,8 @@ object MemoryAndMcpCoordinator {
             "{}"
         } else {
             parameters.joinToString(prefix = "{", postfix = "}") { p ->
-                "\"${p.name}\": \"<${p.type}>\""
+                val typeHint = if (p.enumValues.isNotEmpty()) p.enumValues.joinToString("|") else p.type
+                "\"${p.name}\": \"<$typeHint>\""
             }
         }
         return ReActToolSpec(

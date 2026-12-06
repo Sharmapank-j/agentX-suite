@@ -4,6 +4,7 @@ import com.agentx.core.agent.tools.ToolDefinition
 import com.agentx.core.agent.tools.ToolExecutionResult
 import com.agentx.core.agent.tools.ToolExecutor
 import com.agentx.core.agent.tools.ToolParameter
+import com.agentx.core.agent.tools.mcp.McpServerRegistry
 import com.agentx.core.memory.DefaultLongTermMemoryManager
 import com.agentx.core.memory.MemoryEntry
 import com.agentx.core.memory.MemoryQuery
@@ -332,11 +333,85 @@ class DeviceAgentActionTool(
     }
 }
 
+/** Reads a live resource exposed by any connected MCP server (respecting privacy policy). */
+class McpReadResourceTool(
+    private val mcpRegistry: McpServerRegistry
+) : ToolExecutor {
+    override val definition = ToolDefinition(
+        name = "mcp_read_resource",
+        description = "Reads a resource by URI from a connected MCP server (e.g. agentx://serve/status, agentx://serve/models).",
+        parameters = listOf(
+            ToolParameter("uri", "string", "Resource URI to read"),
+            ToolParameter("server", "string", "Optional MCP server name; auto-detected if omitted", isRequired = false)
+        )
+    )
+
+    override suspend fun execute(argumentsJson: String): ToolExecutionResult {
+        return runCatching {
+            val obj = Json.parseToJsonElement(argumentsJson.ifBlank { "{}" }).jsonObject
+            val uri = obj["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: error("Missing 'uri' parameter")
+            val explicitServer = obj["server"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val resolvedServer = explicitServer
+                ?: mcpRegistry.getAllResources().firstOrNull { (_, res) -> res.uri == uri }?.first
+                ?: mcpRegistry.serverDescriptors.value.firstOrNull { !it.isLocal && it.isConnected && !it.isPolicyBlocked }?.name
+                ?: error("No connected MCP server offers resource '$uri'")
+            val content = mcpRegistry.readResource(resolvedServer, uri).getOrThrow()
+            val body = content.text ?: content.blob ?: "(empty resource)"
+            ToolExecutionResult(UUID.randomUUID().toString(), definition.name, true, "[MCP $resolvedServer | ${content.uri}]\n$body")
+        }.getOrElse { err ->
+            ToolExecutionResult(UUID.randomUUID().toString(), definition.name, false, "", err.message)
+        }
+    }
+}
+
+/** Fetches a reusable prompt template from a connected MCP server. */
+class McpGetPromptTool(
+    private val mcpRegistry: McpServerRegistry
+) : ToolExecutor {
+    override val definition = ToolDefinition(
+        name = "mcp_get_prompt",
+        description = "Retrieves a named prompt template from a connected MCP server with optional string arguments.",
+        parameters = listOf(
+            ToolParameter("name", "string", "Prompt name advertised by an MCP server"),
+            ToolParameter("server", "string", "Optional MCP server name; auto-detected if omitted", isRequired = false),
+            ToolParameter("argumentsJson", "string", "Optional JSON object of string prompt arguments", isRequired = false)
+        )
+    )
+
+    override suspend fun execute(argumentsJson: String): ToolExecutionResult {
+        return runCatching {
+            val obj = Json.parseToJsonElement(argumentsJson.ifBlank { "{}" }).jsonObject
+            val promptName = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: error("Missing 'name' parameter")
+            val explicitServer = obj["server"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val resolvedServer = explicitServer
+                ?: mcpRegistry.getAllPrompts().firstOrNull { (_, prompt) -> prompt.name == promptName }?.first
+                ?: mcpRegistry.serverDescriptors.value.firstOrNull { !it.isLocal && it.isConnected && !it.isPolicyBlocked }?.name
+                ?: error("No connected MCP server offers prompt '$promptName'")
+            val promptArgs = obj["argumentsJson"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    Json.parseToJsonElement(raw).jsonObject.mapNotNull { (k, v) ->
+                        v.jsonPrimitive.contentOrNull?.let { k to it }
+                    }.toMap()
+                }
+                ?: emptyMap()
+            val messages = mcpRegistry.getPrompt(resolvedServer, promptName, promptArgs).getOrThrow()
+            val rendered = messages.joinToString("\n") { msg -> "${msg.role}: ${msg.content}" }
+            ToolExecutionResult(UUID.randomUUID().toString(), definition.name, true, rendered)
+        }.getOrElse { err ->
+            ToolExecutionResult(UUID.randomUUID().toString(), definition.name, false, "", err.message)
+        }
+    }
+}
+
 /** Creates the full suite of built-in tools, functions, and agentic actions for [LocalMcpClient]. */
 object BuiltInAgentToolkitFactory {
     fun buildCoreExecutors(
         memoryManager: DefaultLongTermMemoryManager? = null,
-        ragEngine: RagEngine? = null
+        ragEngine: RagEngine? = null,
+        mcpRegistry: McpServerRegistry? = null
     ): List<ToolExecutor> = buildList {
         add(com.agentx.core.agent.tools.CalculatorTool())
         add(UnitConverterTool())
@@ -349,6 +424,10 @@ object BuiltInAgentToolkitFactory {
         }
         if (ragEngine != null) {
             add(RagSearchTool(ragEngine))
+        }
+        if (mcpRegistry != null) {
+            add(McpReadResourceTool(mcpRegistry))
+            add(McpGetPromptTool(mcpRegistry))
         }
         addAll(DeviceAgentActionTool.allBuiltInActionTools())
     }

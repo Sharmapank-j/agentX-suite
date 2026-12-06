@@ -15,6 +15,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -94,6 +95,154 @@ import com.agentx.medical.intelligence.ResponseStyle
 import com.agentx.medical.domain.models.ExecutionLog
 import com.agentx.medical.domain.models.ExecutionStatus
 import com.agentx.medical.domain.models.Tool
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MedicalMcpInspectorCard(
+    servers: List<com.agentx.core.agent.tools.mcp.McpServerDescriptor>,
+    previewText: String?,
+    isSyncing: Boolean,
+    isLocalOnlyMode: Boolean,
+    serveBaseUrl: String,
+    serveApiKey: String,
+    onConnectPreset: (name: String, url: String, token: String?) -> Unit,
+    onToggleServerAutoUpdate: (serverName: String, enabled: Boolean) -> Unit,
+    onPingServer: (String) -> Unit,
+    onInspectResource: (serverName: String, uri: String) -> Unit,
+    onInspectPrompt: (serverName: String, promptName: String) -> Unit,
+    onDismissPreview: () -> Unit
+) {
+    val inspectableServers = servers.filter { !it.isLocal || it.resources.isNotEmpty() || it.prompts.isNotEmpty() }
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Hub, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Clinical MCP Presets & Live Inspector", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (isLocalOnlyMode) "LOCAL_ONLY: remote MCP calls blocked by HIPAA policy"
+                        else "Quick endpoints, per-server auto-sync, ping check & resource/prompt reader",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (serveBaseUrl.startsWith("http")) {
+                    val serveMcpUrl = com.agentx.core.context.MemoryAndMcpCoordinator.buildServeMcpUrl(serveBaseUrl)
+                    FilterChip(
+                        selected = servers.any { it.endpointUrl == serveMcpUrl && it.isConnected },
+                        enabled = !isSyncing && !isLocalOnlyMode,
+                        onClick = { onConnectPreset("AgentX-Serve-MCP", serveMcpUrl, serveApiKey.ifBlank { null }) },
+                        label = { Text("AgentX Serve LAN") }
+                    )
+                }
+                FilterChip(
+                    selected = servers.any { it.endpointUrl.contains("127.0.0.1:8080/mcp") && it.isConnected },
+                    enabled = !isSyncing && !isLocalOnlyMode,
+                    onClick = { onConnectPreset("Localhost-MCP", "http://127.0.0.1:8080/mcp", serveApiKey.ifBlank { null }) },
+                    label = { Text("Localhost :8080") }
+                )
+            }
+
+            inspectableServers.forEach { server ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${server.name} • MCP ${server.protocolVersion} • r${server.revision}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    "ping=${server.lastPingMs}ms • ${server.toolCount} tools • ${server.resourceCount} res • ${server.promptCount} prompts" +
+                                        if (server.consecutiveFailures > 0) " • ${server.consecutiveFailures} fails" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            TextButton(
+                                onClick = { onPingServer(server.name) },
+                                enabled = !isLocalOnlyMode || server.isLocal
+                            ) {
+                                Text("Ping", style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (!server.isLocal) {
+                                Switch(
+                                    checked = server.autoUpdateEnabled,
+                                    onCheckedChange = { onToggleServerAutoUpdate(server.name, it) }
+                                )
+                            }
+                        }
+
+                        if (server.resources.isNotEmpty() || server.prompts.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                server.resources.take(6).forEach { res ->
+                                    FilterChip(
+                                        selected = false,
+                                        enabled = !isLocalOnlyMode || server.isLocal,
+                                        onClick = { onInspectResource(server.name, res.uri) },
+                                        label = { Text(res.name.ifBlank { res.uri }, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                                server.prompts.take(4).forEach { prompt ->
+                                    FilterChip(
+                                        selected = false,
+                                        enabled = !isLocalOnlyMode || server.isLocal,
+                                        onClick = { onInspectPrompt(server.name, prompt.name) },
+                                        label = { Text("prompt:${prompt.name}", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!previewText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("MCP Output", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = onDismissPreview) { Text("Clear") }
+                        }
+                        Text(
+                            text = previewText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -758,6 +907,21 @@ fun SettingsScreen(
                         }
                     }
 
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val kvMode = if (state.kvQuantQ8Enabled) "Q8_0 KV" else "F16 KV"
+                        val faMode = if (state.flashAttentionEnabled) "FlashAttn ON (auto-ladder)" else "FlashAttn OFF"
+                        Text(
+                            text = "Attention Policy: $faMode • $kvMode • Ctx ${state.contextLength} • StreamingLLM Sink + Salience Recall",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1387,6 +1551,21 @@ fun SettingsScreen(
                 onConnectServeMcp = { viewModel.connectServeHubMcp() },
                 onAddServer = { name, url, token -> viewModel.registerRemoteMcpServer(name, url, token) },
                 onRemoveServer = { viewModel.unregisterMcpServer(it) }
+            )
+
+            MedicalMcpInspectorCard(
+                servers = state.mcpServers,
+                previewText = state.mcpPreviewText,
+                isSyncing = state.isMcpSyncing,
+                isLocalOnlyMode = state.cloudConfig.inferenceMode == InferenceMode.LOCAL_ONLY,
+                serveBaseUrl = state.cloudConfig.customBaseUrl,
+                serveApiKey = state.cloudConfig.gatewayApiKey,
+                onConnectPreset = { name, url, token -> viewModel.registerRemoteMcpServer(name, url, token) },
+                onToggleServerAutoUpdate = { name, enabled -> viewModel.toggleServerAutoUpdate(name, enabled) },
+                onPingServer = { viewModel.pingMcpServer(it) },
+                onInspectResource = { server, uri -> viewModel.inspectMcpResource(server, uri) },
+                onInspectPrompt = { server, prompt -> viewModel.inspectMcpPrompt(server, prompt) },
+                onDismissPreview = { viewModel.dismissMcpPreview() }
             )
 
             Text("3-Tier Memory & Perspective", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

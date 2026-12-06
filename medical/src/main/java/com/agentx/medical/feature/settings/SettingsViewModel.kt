@@ -88,6 +88,7 @@ data class SettingsUiState(
     val mcpSyncEvents: List<McpSyncEvent> = emptyList(),
     val isMcpAutoUpdateEnabled: Boolean = true,
     val isMcpSyncing: Boolean = false,
+    val mcpPreviewText: String? = null,
     val storedMemories: List<MemoryEntry> = emptyList(),
     val ragDocuments: List<com.agentx.core.rag.RagDocumentSummary> = emptyList(),
     val isIngestingRagDoc: Boolean = false,
@@ -250,6 +251,7 @@ class SettingsViewModel(
     )
     private val _storedMemories = MutableStateFlow<List<MemoryEntry>>(emptyList())
     private val _isMcpSyncing = MutableStateFlow(false)
+    private val _mcpPreviewText = MutableStateFlow<String?>(null)
     private val _isIngestingRagDoc = MutableStateFlow(false)
     private val _ragStatusMessage = MutableStateFlow<String?>(null)
 
@@ -265,16 +267,18 @@ class SettingsViewModel(
         val servers: List<McpServerDescriptor> = emptyList(),
         val events: List<McpSyncEvent> = emptyList(),
         val autoUpdate: Boolean = true,
-        val isSyncing: Boolean = false
+        val isSyncing: Boolean = false,
+        val previewText: String? = null
     )
 
     private val mcpUiFlow = combine(
         mcpRegistry?.serverDescriptors ?: flowOf(emptyList()),
         mcpRegistry?.syncEvents ?: flowOf(emptyList()),
         mcpRegistry?.isAutoUpdateEnabled ?: flowOf(preferencesManager?.loadMcpAutoUpdateEnabled() ?: true),
-        _isMcpSyncing
-    ) { servers, events, autoUpd, syncing ->
-        McpUiState(servers, events, autoUpd, syncing)
+        _isMcpSyncing,
+        _mcpPreviewText
+    ) { servers, events, autoUpd, syncing, preview ->
+        McpUiState(servers, events, autoUpd, syncing, preview)
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -331,6 +335,7 @@ class SettingsViewModel(
             mcpSyncEvents = mcpUi.events,
             isMcpAutoUpdateEnabled = mcpUi.autoUpdate,
             isMcpSyncing = mcpUi.isSyncing,
+            mcpPreviewText = mcpUi.previewText,
             storedMemories = mems,
             ragDocuments = ragUi.first,
             isIngestingRagDoc = ragUi.second,
@@ -455,6 +460,46 @@ class SettingsViewModel(
     fun toggleMcpAutoUpdate(enabled: Boolean) {
         preferencesManager?.saveMcpAutoUpdateEnabled(enabled)
         mcpRegistry?.setGlobalAutoUpdate(enabled)
+    }
+
+    fun toggleServerAutoUpdate(serverName: String, enabled: Boolean) {
+        mcpRegistry?.setServerAutoUpdate(serverName, enabled)
+    }
+
+    fun pingMcpServer(serverName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = mcpRegistry?.pingServer(serverName)
+            _mcpPreviewText.value = res?.fold(
+                onSuccess = { ms -> "[$serverName] PING OK (${ms}ms)" },
+                onFailure = { err -> "[$serverName] PING FAILED: ${err.message}" }
+            )
+        }
+    }
+
+    fun inspectMcpResource(serverName: String, uri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = mcpRegistry?.readResource(serverName, uri)
+            _mcpPreviewText.value = res?.fold(
+                onSuccess = { c -> "Resource ${c.uri} (${c.mimeType ?: "text/plain"}):\n${c.text ?: c.blob ?: "(empty)"}" },
+                onFailure = { err -> "Resource error ($uri): ${err.message}" }
+            )
+        }
+    }
+
+    fun inspectMcpPrompt(serverName: String, promptName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = mcpRegistry?.getPrompt(serverName, promptName)
+            _mcpPreviewText.value = res?.fold(
+                onSuccess = { msgs ->
+                    "Prompt '$promptName':\n" + msgs.joinToString("\n") { "${it.role}: ${it.content}" }
+                },
+                onFailure = { err -> "Prompt error ($promptName): ${err.message}" }
+            )
+        }
+    }
+
+    fun dismissMcpPreview() {
+        _mcpPreviewText.value = null
     }
 
     fun ingestRagDocuments(context: android.content.Context, uris: List<android.net.Uri>) {

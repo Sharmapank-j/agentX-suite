@@ -34,6 +34,8 @@ data class McpServerDescriptor(
     val toolNames: List<String> = emptyList(),
     val resourceCount: Int = 0,
     val promptCount: Int = 0,
+    val resources: List<McpResource> = emptyList(),
+    val prompts: List<McpPrompt> = emptyList(),
     val protocolVersion: String = McpProtocolConstants.LATEST_PROTOCOL_VERSION,
     val serverVersion: String = "1.0.0",
     val catalogHash: String = "",
@@ -43,6 +45,7 @@ data class McpServerDescriptor(
     val lastPingMs: Long = 0L,
     val lastSyncedAtMs: Long = 0L,
     val lastUpgradedAtMs: Long? = null,
+    val consecutiveFailures: Int = 0,
     val upgradeNote: String? = null,
     val errorMessage: String? = null
 )
@@ -101,6 +104,7 @@ class McpServerRegistry(
     val isAutoUpdateEnabled: StateFlow<Boolean> = _isAutoUpdateEnabled.asStateFlow()
 
     private var autoSyncJob: Job? = null
+    private var autoSyncCycle: Long = 0L
 
     fun setGlobalAutoUpdate(enabled: Boolean) {
         _isAutoUpdateEnabled.value = enabled
@@ -112,6 +116,7 @@ class McpServerRegistry(
             while (isActive) {
                 delay(intervalMs)
                 if (_isAutoUpdateEnabled.value) {
+                    autoSyncCycle += 1L
                     runCatching { syncAllServers(force = false) }
                 }
             }
@@ -183,7 +188,10 @@ class McpServerRegistry(
         val snapshot = servers.entries.toList()
         for ((name, client) in snapshot) {
             val existingDesc = _serverDescriptors.value.firstOrNull { it.name == name }
-            if (!force && existingDesc != null && !existingDesc.autoUpdateEnabled) continue
+            if (!force && existingDesc != null) {
+                if (!existingDesc.autoUpdateEnabled) continue
+                if (existingDesc.consecutiveFailures >= 3 && (autoSyncCycle % 3L) != 0L) continue
+            }
             val endpoint = existingDesc?.endpointUrl ?: (client as? HttpMcpClient)?.endpointUrl ?: "in-process"
             val isLocal = existingDesc?.isLocal ?: (client !is HttpMcpClient)
             performSyncLocked(client, endpoint, isLocal, existingDesc?.autoUpdateEnabled ?: true)
@@ -248,6 +256,75 @@ class McpServerRegistry(
 
     fun getPersistedEndpointConfigs(): List<McpServerEndpointConfig> = endpointMeta.values.toList()
 
+    fun getAllResources(): List<Pair<String, McpResource>> =
+        _serverDescriptors.value
+            .filter { it.isConnected && !it.isPolicyBlocked }
+            .flatMap { desc -> desc.resources.map { desc.name to it } }
+
+    fun getAllPrompts(): List<Pair<String, McpPrompt>> =
+        _serverDescriptors.value
+            .filter { it.isConnected && !it.isPolicyBlocked }
+            .flatMap { desc -> desc.prompts.map { desc.name to it } }
+
+    suspend fun pingServer(serverName: String): Result<Long> {
+        val client = servers[serverName]
+            ?: return Result.failure(IllegalArgumentException("MCP server '$serverName' not registered"))
+        val desc = _serverDescriptors.value.firstOrNull { it.name == serverName }
+        if (desc != null && !desc.isLocal && !isRemoteExecutionAllowed()) {
+            return Result.failure(IllegalStateException("Remote MCP '$serverName' disabled in LOCAL_ONLY mode"))
+        }
+        val res = client.ping()
+        syncMutex.withLock {
+            val latest = _serverDescriptors.value.firstOrNull { it.name == serverName }
+            if (latest != null) {
+                updateDescriptorLocked(
+                    res.fold(
+                        onSuccess = { ms ->
+                            latest.copy(
+                                isConnected = true,
+                                lastPingMs = ms,
+                                consecutiveFailures = 0,
+                                errorMessage = null
+                            )
+                        },
+                        onFailure = { err ->
+                            latest.copy(
+                                isConnected = false,
+                                consecutiveFailures = latest.consecutiveFailures + 1,
+                                errorMessage = err.message
+                            )
+                        }
+                    )
+                )
+            }
+        }
+        return res
+    }
+
+    suspend fun readResource(serverName: String, uri: String): Result<McpResourceContent> {
+        val client = servers[serverName]
+            ?: return Result.failure(IllegalArgumentException("MCP server '$serverName' not registered"))
+        val desc = _serverDescriptors.value.firstOrNull { it.name == serverName }
+        if (desc != null && !desc.isLocal && !isRemoteExecutionAllowed()) {
+            return Result.failure(IllegalStateException("Remote MCP '$serverName' disabled in LOCAL_ONLY mode"))
+        }
+        return client.readResource(uri)
+    }
+
+    suspend fun getPrompt(
+        serverName: String,
+        promptName: String,
+        arguments: Map<String, String> = emptyMap()
+    ): Result<List<McpPromptMessage>> {
+        val client = servers[serverName]
+            ?: return Result.failure(IllegalArgumentException("MCP server '$serverName' not registered"))
+        val desc = _serverDescriptors.value.firstOrNull { it.name == serverName }
+        if (desc != null && !desc.isLocal && !isRemoteExecutionAllowed()) {
+            return Result.failure(IllegalStateException("Remote MCP '$serverName' disabled in LOCAL_ONLY mode"))
+        }
+        return client.getPrompt(promptName, arguments)
+    }
+
     private suspend fun performSyncLocked(
         client: McpClient,
         endpointUrl: String,
@@ -269,6 +346,10 @@ class McpServerRegistry(
                 isConnected = false,
                 toolCount = prevDesc?.toolCount ?: 0,
                 toolNames = prevDesc?.toolNames ?: emptyList(),
+                resourceCount = prevDesc?.resourceCount ?: 0,
+                promptCount = prevDesc?.promptCount ?: 0,
+                resources = prevDesc?.resources ?: emptyList(),
+                prompts = prevDesc?.prompts ?: emptyList(),
                 protocolVersion = prevDesc?.protocolVersion ?: client.protocolVersion,
                 serverVersion = prevDesc?.serverVersion ?: client.serverVersion,
                 catalogHash = prevDesc?.catalogHash.orEmpty(),
@@ -277,6 +358,7 @@ class McpServerRegistry(
                 isPolicyBlocked = true,
                 lastSyncedAtMs = now,
                 lastUpgradedAtMs = prevDesc?.lastUpgradedAtMs,
+                consecutiveFailures = 0,
                 upgradeNote = prevDesc?.upgradeNote,
                 errorMessage = "Parked in Remote Memory (LOCAL_ONLY privacy mode)"
             )
@@ -292,8 +374,8 @@ class McpServerRegistry(
         val isConnected = initResult.isSuccess
 
         var toolList: List<ToolDefinition> = emptyList()
-        var resourceCount = 0
-        var promptCount = 0
+        var resourceList: List<McpResource> = emptyList()
+        var promptList: List<McpPrompt> = emptyList()
         var newHash = prevDesc?.catalogHash.orEmpty()
         var upgradeNote: String? = prevDesc?.upgradeNote
         var newRevision = prevDesc?.revision ?: 1
@@ -301,16 +383,14 @@ class McpServerRegistry(
 
         if (isConnected) {
             toolList = runCatching { client.listTools() }.getOrDefault(emptyList())
-            if (client is HttpMcpClient) {
-                resourceCount = runCatching { client.listResources().size }.getOrDefault(0)
-                promptCount = runCatching { client.listPrompts().size }.getOrDefault(0)
-            }
+            resourceList = runCatching { client.listResources() }.getOrDefault(emptyList())
+            promptList = runCatching { client.listPrompts() }.getOrDefault(emptyList())
             newHash = computeCatalogHash(
                 serverVersion = client.serverVersion,
                 protocolVersion = client.protocolVersion,
                 tools = toolList,
-                resourceCount = resourceCount,
-                promptCount = promptCount
+                resources = resourceList,
+                prompts = promptList
             )
 
             val adapters = toolList.map { McpToolExecutorAdapter(it, client) }
@@ -328,6 +408,8 @@ class McpServerRegistry(
                     }
                     if (diff.first.isNotEmpty()) add("+${diff.first.size} tools (${diff.first.joinToString()})")
                     if (diff.second.isNotEmpty()) add("-${diff.second.size} tools")
+                    if (resourceList.size != prevDesc.resourceCount) add("resources ${prevDesc.resourceCount}->${resourceList.size}")
+                    if (promptList.size != prevDesc.promptCount) add("prompts ${prevDesc.promptCount}->${promptList.size}")
                     if (isEmpty()) add("schema/capability refresh")
                 }.joinToString(", ")
                 upgradeNote = "Upgraded rev $newRevision: $changes"
@@ -354,8 +436,10 @@ class McpServerRegistry(
             isConnected = isConnected,
             toolCount = if (isConnected) toolList.size else (prevDesc?.toolCount ?: 0),
             toolNames = if (isConnected) toolList.map { it.name } else (prevDesc?.toolNames ?: emptyList()),
-            resourceCount = resourceCount,
-            promptCount = promptCount,
+            resourceCount = if (isConnected) resourceList.size else (prevDesc?.resourceCount ?: 0),
+            promptCount = if (isConnected) promptList.size else (prevDesc?.promptCount ?: 0),
+            resources = if (isConnected) resourceList else (prevDesc?.resources ?: emptyList()),
+            prompts = if (isConnected) promptList else (prevDesc?.prompts ?: emptyList()),
             protocolVersion = client.protocolVersion,
             serverVersion = client.serverVersion,
             catalogHash = newHash,
@@ -365,6 +449,7 @@ class McpServerRegistry(
             lastPingMs = pingMs,
             lastSyncedAtMs = now,
             lastUpgradedAtMs = upgradedAt,
+            consecutiveFailures = if (isConnected) 0 else (prevDesc?.consecutiveFailures ?: 0) + 1,
             upgradeNote = upgradeNote,
             errorMessage = initResult.exceptionOrNull()?.message
         )
@@ -383,13 +468,19 @@ class McpServerRegistry(
         for (desc in _serverDescriptors.value) {
             val safeKey = "cap_mcp_${desc.name.replace(SAFE_KEY_REGEX, "_")}"
             val toolsSummary = if (desc.toolNames.isNotEmpty()) desc.toolNames.joinToString(", ") else "${desc.toolCount} tools"
+            val resourcesSummary = if (desc.resources.isNotEmpty()) {
+                ", resources [${desc.resources.joinToString { it.uri }}]"
+            } else ""
+            val promptsSummary = if (desc.prompts.isNotEmpty()) {
+                ", prompts [${desc.prompts.joinToString { it.name }}]"
+            } else ""
             if (desc.isConnected && !desc.isPolicyBlocked) {
                 activeCaps.add(
                     MemoryEntry(
                         id = safeKey,
                         type = MemoryType.RECENT,
                         key = safeKey,
-                        content = "Active MCP Server '${desc.name}' (v${desc.serverVersion}, protocol ${desc.protocolVersion}, rev ${desc.revision}): usable tools [$toolsSummary].",
+                        content = "Active MCP Server '${desc.name}' (v${desc.serverVersion}, protocol ${desc.protocolVersion}, rev ${desc.revision}): usable tools [$toolsSummary]$resourcesSummary$promptsSummary.",
                         tags = listOf("capability", "mcp", desc.name.lowercase()),
                         importance = if (desc.isLocal) 0.90f else 0.85f,
                         source = "mcp_registry",
@@ -429,17 +520,26 @@ class McpServerRegistry(
         serverVersion: String,
         protocolVersion: String,
         tools: List<ToolDefinition>,
-        resourceCount: Int,
-        promptCount: Int
+        resources: List<McpResource>,
+        prompts: List<McpPrompt>
     ): String {
         val canonical = buildString {
             append(serverVersion).append('|').append(protocolVersion)
-            append("|r=").append(resourceCount).append("|p=").append(promptCount).append('|')
+            append("|r=").append(resources.size).append("|p=").append(prompts.size).append('|')
             tools.sortedBy { it.name }.forEach { t ->
                 append(t.name).append(':').append(t.description).append(':')
-                t.parameters.forEach { p -> append(p.name).append('/').append(p.type).append('/') }
+                t.parameters.forEach { p ->
+                    append(p.name).append('/').append(p.type)
+                    if (p.enumValues.isNotEmpty()) {
+                        append('[').append(p.enumValues.joinToString(",")).append(']')
+                    }
+                    append('/')
+                }
                 append(';')
             }
+            resources.sortedBy { it.uri }.forEach { r -> append(r.uri).append(',') }
+            append('|')
+            prompts.sortedBy { it.name }.forEach { p -> append(p.name).append(',') }
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }.take(16)

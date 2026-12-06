@@ -33,6 +33,7 @@ import io.ktor.server.response.respondTextWriter
 import com.agentx.core.ota.ComponentManifest
 import com.agentx.core.ota.ComponentType
 import com.agentx.core.ota.OtaManifest
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.options
 import io.ktor.server.routing.post
@@ -325,6 +326,8 @@ class KtorAgentXServer(
             // Model Context Protocol (MCP JSON-RPC 2.0 & Auto-Upgrade Manifest)
             post("/mcp") { handleMcpRpc(this) }
             post("/v1/mcp") { handleMcpRpc(this) }
+            delete("/mcp") { handleMcpSessionDelete(this) }
+            delete("/v1/mcp") { handleMcpSessionDelete(this) }
             get("/mcp/manifest") {
                 call.respondText(mcpHandler.buildManifestJson(), ContentType.Application.Json)
             }
@@ -1279,14 +1282,30 @@ class KtorAgentXServer(
         )
     }
 
+    private val closedMcpSessions = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
     private suspend fun handleMcpRpc(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
         val call = pipelineContext.call
         val startTime = System.currentTimeMillis()
         val clientIp = authenticateBearerOrApiKey(call, "/mcp", startTime) ?: return
-        val sessionHeader = call.request.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() }
-            ?: "serve-mcp-${clientIp.replace(":", "_")}"
-        call.response.header("Mcp-Session-Id", sessionHeader)
+        val incomingSession = call.request.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() }
         val bodyText = runCatching { call.receiveText() }.getOrDefault("")
+        val isInitialize = bodyText.contains("\"initialize\"")
+        if (!isInitialize && incomingSession != null && closedMcpSessions.contains(incomingSession)) {
+            clientManager.logTraffic(clientIp, "POST", "/mcp", 404, System.currentTimeMillis() - startTime, 0)
+            call.respondText(
+                "{\"error\":\"MCP session terminated\"}",
+                ContentType.Application.Json,
+                HttpStatusCode.NotFound
+            )
+            return
+        }
+        val sessionHeader = if (isInitialize && (incomingSession == null || closedMcpSessions.contains(incomingSession))) {
+            "serve-mcp-${java.util.UUID.randomUUID().toString().take(12)}"
+        } else {
+            incomingSession ?: "serve-mcp-${clientIp.replace(":", "_")}"
+        }
+        call.response.header("Mcp-Session-Id", sessionHeader)
         val (statusCode, responseJson) = mcpHandler.handleRpc(bodyText)
         _telemetry.value = _telemetry.value.copy(requestsServed = _telemetry.value.requestsServed + 1)
         clientManager.logTraffic(clientIp, "POST", "/mcp", statusCode, System.currentTimeMillis() - startTime, 0)
@@ -1296,6 +1315,24 @@ class KtorAgentXServer(
             else -> HttpStatusCode.OK
         }
         call.respondText(responseJson, ContentType.Application.Json, httpStatus)
+    }
+
+    private suspend fun handleMcpSessionDelete(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {
+        val call = pipelineContext.call
+        val startTime = System.currentTimeMillis()
+        val clientIp = authenticateBearerOrApiKey(call, "/mcp", startTime) ?: return
+        val sessionHeader = call.request.header("Mcp-Session-Id")?.takeIf { it.isNotBlank() }
+        if (sessionHeader != null) {
+            synchronized(closedMcpSessions) {
+                if (closedMcpSessions.size > 128) {
+                    val iter = closedMcpSessions.iterator()
+                    if (iter.hasNext()) { iter.next(); iter.remove() }
+                }
+                closedMcpSessions.add(sessionHeader)
+            }
+        }
+        clientManager.logTraffic(clientIp, "DELETE", "/mcp", 204, System.currentTimeMillis() - startTime, 0)
+        call.respond(HttpStatusCode.NoContent)
     }
 
     private suspend fun handleOtaPublish(pipelineContext: io.ktor.util.pipeline.PipelineContext<Unit, io.ktor.server.application.ApplicationCall>) {

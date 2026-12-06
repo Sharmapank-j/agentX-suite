@@ -534,9 +534,30 @@ static jint runGenerationLoop(
             LOGI("Generation cancelled by user at step %d", i);
             break;
         }
-        if (static_cast<uint32_t>(n_pos) >= n_ctx - 1) {
-            LOGI("Context window limit reached (%u). Gracefully finishing generation.", n_ctx);
-            break;
+        if (static_cast<uint32_t>(n_pos) >= n_ctx - 2) {
+            llama_memory_t mem = llama_get_memory(state->context);
+            const llama_pos nKeep = static_cast<llama_pos>(
+                std::max<size_t>(4, std::min(state->cachedSystemPrefixLen, static_cast<size_t>(n_ctx / 2))));
+            const llama_pos nDiscard = std::max<llama_pos>(16, (n_pos - nKeep) / 2);
+            if (mem != nullptr &&
+                n_pos > nKeep + nDiscard &&
+                llama_memory_seq_rm(mem, 0, nKeep, nKeep + nDiscard)) {
+                llama_memory_seq_add(mem, 0, nKeep + nDiscard, n_pos, -nDiscard);
+                if (appendToCache && state->cachedTokens.size() > static_cast<size_t>(nKeep)) {
+                    const size_t eraseEnd = std::min(
+                        state->cachedTokens.size(),
+                        static_cast<size_t>(nKeep + nDiscard));
+                    state->cachedTokens.erase(
+                        state->cachedTokens.begin() + static_cast<std::ptrdiff_t>(nKeep),
+                        state->cachedTokens.begin() + static_cast<std::ptrdiff_t>(eraseEnd));
+                }
+                n_pos -= nDiscard;
+                LOGI("Attention-sink KV shift during decode: kept %d sink tokens, dropped %d middle tokens (n_pos=%d/%u)",
+                     static_cast<int>(nKeep), static_cast<int>(nDiscard), static_cast<int>(n_pos), n_ctx);
+            } else {
+                LOGI("Context window limit reached (%u). Gracefully finishing generation.", n_ctx);
+                break;
+            }
         }
 
         const llama_token token = llama_sampler_sample(sampler, state->context, -1);
@@ -723,15 +744,25 @@ static jlong loadModelInternal(
 
     bool activeFa = flashAttention;
     bool activeQ8 = kvQuantQ8;
-    llama_context_params contextParams = buildContextParams(activeFa, activeQ8);
-    state->context = llama_init_from_model(state->model, contextParams);
-    if (state->context == nullptr && (activeFa || activeQ8)) {
-        LOGI("Retrying context init with standard F16 KV / AUTO Flash Attention for architecture compatibility...");
-        activeFa = false;
-        activeQ8 = false;
-        contextParams = buildContextParams(false, false);
-        state->context = llama_init_from_model(state->model, contextParams);
-    }
+    auto initContextWithLadder = [&](llama_model * model) -> llama_context * {
+        activeFa = flashAttention;
+        activeQ8 = kvQuantQ8;
+        llama_context * ctx = llama_init_from_model(model, buildContextParams(activeFa, activeQ8));
+        if (ctx == nullptr && activeFa && activeQ8) {
+            LOGI("Retrying context init keeping Flash Attention with F16 KV cache...");
+            activeQ8 = false;
+            ctx = llama_init_from_model(model, buildContextParams(true, false));
+        }
+        if (ctx == nullptr && (activeFa || activeQ8)) {
+            LOGI("Retrying context init with standard F16 KV / AUTO Flash Attention...");
+            activeFa = false;
+            activeQ8 = false;
+            ctx = llama_init_from_model(model, buildContextParams(false, false));
+        }
+        return ctx;
+    };
+
+    state->context = initContextWithLadder(state->model);
     if (state->context == nullptr && activeGpu > 0) {
         LOGI("GPU context allocation failed; reloading model cleanly on CPU...");
         llama_model_free(state->model);
@@ -739,16 +770,7 @@ static jlong loadModelInternal(
         modelParams.n_gpu_layers = 0;
         state->model = llama_model_load_from_file(path.c_str(), modelParams);
         if (state->model != nullptr) {
-            activeFa = flashAttention;
-            activeQ8 = kvQuantQ8;
-            contextParams = buildContextParams(activeFa, activeQ8);
-            state->context = llama_init_from_model(state->model, contextParams);
-            if (state->context == nullptr && (activeFa || activeQ8)) {
-                activeFa = false;
-                activeQ8 = false;
-                contextParams = buildContextParams(false, false);
-                state->context = llama_init_from_model(state->model, contextParams);
-            }
+            state->context = initContextWithLadder(state->model);
         }
     }
 
@@ -790,10 +812,11 @@ static jlong loadModelInternal(
         }
     }
 
-    LOGI("Loaded GGUF model with llama.cpp; working_set=%lld bytes, n_ctx=%u, n_batch=%u, fa=%d, kv=%s, gpu_layers=%d, decode_threads=%u, batch_threads=%u (perf_cores=%d/%d)",
-         (long long) state->modelFileBytes, contextParams.n_ctx, contextParams.n_batch,
+    const uint32_t loggedBatch = std::min<uint32_t>(static_cast<uint32_t>(safeCtx), 512);
+    LOGI("Loaded GGUF model with llama.cpp; working_set=%lld bytes, n_ctx=%u, n_batch=%u, fa=%d, kv=%s, gpu_layers=%d, decode_threads=%d, batch_threads=%d (perf_cores=%d/%d)",
+         (long long) state->modelFileBytes, static_cast<uint32_t>(safeCtx), loggedBatch,
          activeFa ? 1 : 0, activeQ8 ? "Q8_0" : "F16", state->activeGpuLayers,
-         contextParams.n_threads, contextParams.n_threads_batch, perfCores, totalCpus);
+         decodeThreads, batchThreads, perfCores, totalCpus);
     return static_cast<jlong>(reinterpret_cast<intptr_t>(state));
 }
 

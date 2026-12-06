@@ -214,18 +214,19 @@ class AgentXApplication : Application() {
             ).handle(req)
         }
         coreToolRegistry = com.agentx.core.agent.tools.ToolRegistry()
-        val localMcpClient = com.agentx.core.agent.tools.LocalMcpClient(
-            serverName = "AgentX-Embedded-MCP",
-            initialTools = com.agentx.core.agent.actions.BuiltInAgentToolkitFactory.buildCoreExecutors(
-                memoryManager = memoryManager,
-                ragEngine = ragEngine
-            )
-        )
         mcpServerRegistry = com.agentx.core.agent.tools.mcp.McpServerRegistry(
             toolRegistry = coreToolRegistry,
             memoryManager = memoryManager,
             isRemoteExecutionAllowed = { true },
             onEndpointsChanged = { endpoints -> preferencesManager.saveMcpEndpoints(endpoints) }
+        )
+        val localMcpClient = com.agentx.core.agent.tools.LocalMcpClient(
+            serverName = "AgentX-Embedded-MCP",
+            initialTools = com.agentx.core.agent.actions.BuiltInAgentToolkitFactory.buildCoreExecutors(
+                memoryManager = memoryManager,
+                ragEngine = ragEngine,
+                mcpRegistry = mcpServerRegistry
+            )
         )
         mcpServerRegistry.setGlobalAutoUpdate(preferencesManager.loadMcpAutoUpdateEnabled())
         appScope.launch {

@@ -173,6 +173,16 @@ interface McpClient {
     suspend fun initialize(): Result<Unit>
     suspend fun listTools(): List<ToolDefinition>
     suspend fun callTool(name: String, arguments: JsonObject): ToolExecutionResult
+    suspend fun listResources(): List<com.agentx.core.agent.tools.mcp.McpResource> = emptyList()
+    suspend fun listResourceTemplates(): List<com.agentx.core.agent.tools.mcp.McpResourceTemplate> = emptyList()
+    suspend fun readResource(uri: String): Result<com.agentx.core.agent.tools.mcp.McpResourceContent> =
+        Result.failure(UnsupportedOperationException("Resources not supported by $serverName"))
+    suspend fun listPrompts(): List<com.agentx.core.agent.tools.mcp.McpPrompt> = emptyList()
+    suspend fun getPrompt(
+        name: String,
+        arguments: Map<String, String> = emptyMap()
+    ): Result<List<com.agentx.core.agent.tools.mcp.McpPromptMessage>> =
+        Result.failure(UnsupportedOperationException("Prompts not supported by $serverName"))
     suspend fun ping(): Result<Long> = Result.success(0L)
     suspend fun disconnect()
 }
