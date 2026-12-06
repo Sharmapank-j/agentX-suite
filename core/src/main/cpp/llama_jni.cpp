@@ -637,6 +637,9 @@ static jlong loadModelInternal(
 
     const uint64_t totalRam = readTotalPhysicalBytes();
     const uint64_t memAvailable = readMemAvailableBytes();
+    const uint64_t totalRamMb = totalRam / (1024ULL * 1024ULL);
+    const uint64_t memAvailMb = memAvailable / (1024ULL * 1024ULL);
+    const uint64_t modelMb = static_cast<uint64_t>(fileInfo.st_size) / (1024ULL * 1024ULL);
 
     const size_t slashPos = path.find_last_of('/');
     if (slashPos != std::string::npos) {
@@ -646,15 +649,27 @@ static jlong loadModelInternal(
     }
 
     const bool gpuAvailable = llama_supports_gpu_offload();
+    // Guard mid-RAM unified-memory mobile GPUs (e.g. 6GB Adreno) from 2x Gfx dev/kgsl allocations
+    // and EGL compositor fence stalls by keeping AUTO offload on KleidiAI CPU unless RAM headroom is ample.
+    const bool safeRamForGpu = (totalRamMb == 0 || totalRamMb >= 7400ULL) &&
+                               (memAvailMb == 0 || memAvailMb >= modelMb * 2ULL + 1200ULL);
     int requestedGpu = 0;
     if (gpuAvailable) {
-        requestedGpu = (gpuLayers < 0) ? 99 : static_cast<int>(gpuLayers);
+        if (gpuLayers < 0) {
+            requestedGpu = safeRamForGpu ? 99 : 0;
+            if (!safeRamForGpu) {
+                LOGI("AUTO GPU offload deferred to CPU KleidiAI (totalRam=%llu MB, avail=%llu MB, model=%llu MB) to prevent lmkd/EGL stall",
+                     (unsigned long long)totalRamMb, (unsigned long long)memAvailMb, (unsigned long long)modelMb);
+            }
+        } else if (gpuLayers > 0) {
+            requestedGpu = (memAvailMb == 0 || memAvailMb >= modelMb + 1100ULL) ? static_cast<int>(gpuLayers) : 0;
+        }
     }
 
     LOGI("Loading GGUF model: %s (%lld bytes). Total RAM: %llu MB, MemAvailable: %llu MB, gpuAvailable=%d, requestedGpuLayers=%d",
          path.c_str(), (long long)fileInfo.st_size,
-         (unsigned long long)(totalRam / (1024ULL * 1024ULL)),
-         (unsigned long long)(memAvailable / (1024ULL * 1024ULL)),
+         (unsigned long long)totalRamMb,
+         (unsigned long long)memAvailMb,
          gpuAvailable ? 1 : 0, requestedGpu);
 
     auto * state = new AgentXContext();
@@ -677,7 +692,10 @@ static jlong loadModelInternal(
     }
 
     const int requestedCtx = static_cast<int>(contextLength);
-    const int safeCtx = (requestedCtx <= 0) ? 4096 : std::clamp(requestedCtx, 128, 8192);
+    int safeCtx = (requestedCtx <= 0) ? 2048 : std::clamp(requestedCtx, 128, 8192);
+    if ((totalRamMb > 0 && totalRamMb < 7200ULL) || (memAvailMb > 0 && memAvailMb < 2800ULL)) {
+        safeCtx = std::min(safeCtx, 2048);
+    }
     const int totalCpus = std::max(1, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)));
     const int perfCores = detectPerformanceCores();
     const int requestedThreads = static_cast<int>(nThreads);

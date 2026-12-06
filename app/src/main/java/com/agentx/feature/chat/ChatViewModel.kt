@@ -85,7 +85,7 @@ data class ChatUiState(
     val availableFolders: List<String> = emptyList(),
     val isTemporaryChat: Boolean = false,
     val webSearchEnabled: Boolean = false,
-    val autoToolsEnabled: Boolean = false
+    val autoToolsEnabled: Boolean = true
 )
 
 class ChatViewModel(
@@ -120,7 +120,7 @@ class ChatViewModel(
     private val _selectedFolderFilter = MutableStateFlow<String?>(null)
     private val _isTemporaryChat = MutableStateFlow(false)
     private val _webSearchEnabled = MutableStateFlow(false)
-    private val _autoToolsEnabled = MutableStateFlow(false)
+    private val _autoToolsEnabled = MutableStateFlow(true)
     private var generationJob: Job? = null
     private var messagesJob: Job? = null
 
@@ -352,12 +352,9 @@ class ChatViewModel(
             }
         }
 
-        // Keep model status synced
+        // Keep model status synced without eagerly preloading multi-GB GGUF weights on cold start
         viewModelScope.launch {
-            modelRepository.getActiveModel().collect { activeModel ->
-                if (activeModel != null && activeModel.filePath.isNotEmpty()) {
-                    ensureModelLoaded(activeModel)
-                }
+            modelRepository.getActiveModel().collect {
                 _modelStatus.value = inferenceEngine.getModelStatus()
             }
         }
@@ -576,18 +573,36 @@ class ChatViewModel(
     fun runDeterministicTool(toolId: String, argumentsJson: String) {
         val label = when (toolId) {
             "tool_math_calc" -> "Calculator"
+            "tool_unit_convert", "unit_convert" -> "Unit Converter"
             "tool_json_validator" -> "JSON Validator"
             "tool_datetime" -> "Date & Time"
             "tool_free_storage" -> "Device Storage"
             "tool_memory_status" -> "RAM Status"
-            "tool_device_status" -> "Device Telemetry"
+            "tool_device_status", "device_diagnostics" -> "Device Telemetry"
             "tool_text_summarizer" -> "Text Summarizer"
+            "save_memory" -> "Save Memory"
+            "recall_memory" -> "Recall Memory"
+            "rag_search" -> "RAG Knowledge Search"
             else -> toolId
         }
         viewModelScope.launch {
             val convId = ensureActiveConversationId("Tool: $label")
             val executor = com.agentx.agent.tools.AutonomousToolExecutor()
-            val result = executor.execute(toolId, argumentsJson)
+            val resultPair: Pair<String, Boolean> = when (toolId) {
+                "save_memory", "recall_memory", "rag_search", "unit_convert", "device_diagnostics" -> {
+                    val out = com.agentx.core.context.MemoryAndMcpCoordinator.executeDynamicOrFallbackTool(
+                        toolRegistry = coreToolRegistry,
+                        toolId = toolId,
+                        argumentsJson = argumentsJson,
+                        fallbackExecutor = { id, args -> executor.execute(id, args).output }
+                    )
+                    out to !out.startsWith("Tool '")
+                }
+                else -> {
+                    val res = executor.execute(toolId, argumentsJson)
+                    res.output to res.isSuccess
+                }
+            }
             val userMsg = Message(
                 id = UUID.randomUUID().toString(),
                 conversationId = convId,
@@ -601,11 +616,47 @@ class ChatViewModel(
                 conversationId = convId,
                 role = MessageRole.ASSISTANT,
                 senderName = "AgentX • $label",
-                content = result.output,
-                status = if (result.isSuccess) MessageStatus.COMPLETED else MessageStatus.ERROR
+                content = resultPair.first,
+                status = if (resultPair.second) MessageStatus.COMPLETED else MessageStatus.ERROR
             )
-            conversationRepository.sendMessage(userMsg)
-            conversationRepository.sendMessage(assistantMsg)
+            persistMessageIfDurable(userMsg)
+            persistMessageIfDurable(assistantMsg)
+            _messages.value = _messages.value.filter { it.conversationId == convId } + userMsg + assistantMsg
+        }
+    }
+
+    fun executeBuiltInAction(
+        type: com.agentx.core.agent.actions.AgentActionType,
+        title: String,
+        payload: Map<String, String> = emptyMap()
+    ) {
+        viewModelScope.launch {
+            val convId = ensureActiveConversationId("Action: $title")
+            val outcome = com.agentx.core.agent.actions.AgentRuntimeHost.dispatchAction(
+                com.agentx.core.agent.actions.AgentActionRequest(
+                    type = type,
+                    title = title,
+                    payload = payload
+                )
+            )
+            val userMsg = Message(
+                id = UUID.randomUUID().toString(),
+                conversationId = convId,
+                role = MessageRole.USER,
+                senderName = "User",
+                content = title,
+                status = MessageStatus.COMPLETED
+            )
+            val assistantMsg = Message(
+                id = UUID.randomUUID().toString(),
+                conversationId = convId,
+                role = MessageRole.ASSISTANT,
+                senderName = "AgentX • Agent Action",
+                content = outcome.summaryMarkdown,
+                status = if (outcome.isSuccess) MessageStatus.COMPLETED else MessageStatus.ERROR
+            )
+            persistMessageIfDurable(userMsg)
+            persistMessageIfDurable(assistantMsg)
             _messages.value = _messages.value.filter { it.conversationId == convId } + userMsg + assistantMsg
         }
     }
@@ -634,17 +685,7 @@ class ChatViewModel(
         val arg = trimmed.substringAfter(" ", "").trim()
         val executor = com.agentx.agent.tools.AutonomousToolExecutor()
         return when (cmd) {
-            "/help" -> """
-## ⚡ Instant Deterministic Commands (<2 ms)
-Run directly offline without invoking the LLM:
-
-- `/calc <expression>` — Full BODMAS math evaluator (e.g. `/calc 15 * (4 + 6) / 2`)
-- `/json <raw_json>` — Validate JSON syntax & byte size
-- `/time` — Current UTC ISO-8601 & local timezone clock
-- `/storage` — Internal storage capacity & free GB
-- `/ram` — JVM heap & memory pressure inspection
-- `/summary <text>` — Key sentence extractive summary
-            """.trimIndent()
+            "/help" -> com.agentx.core.agent.orchestrator.NaturalLanguageAgentRouter.buildHelpCatalog(isMedicalApp = false)
             "/calc" -> {
                 if (arg.isBlank()) "Usage: `/calc 15 * (4 + 6) / 2`"
                 else com.agentx.agent.tools.MathEvaluator.evaluate(arg)
@@ -862,8 +903,42 @@ Run directly offline without invoking the LLM:
                     content = slashResult,
                     status = MessageStatus.COMPLETED
                 )
-                conversationRepository.sendMessage(instantMsg)
+                persistMessageIfDurable(instantMsg)
                 _messages.value = _messages.value.filter { it.conversationId == convId } + instantMsg
+                return@launch
+            }
+
+            val routedAction = if (attachmentPath == null) {
+                com.agentx.core.agent.orchestrator.NaturalLanguageAgentRouter.tryRoute(
+                    rawPrompt = promptText,
+                    memoryManager = memoryManager,
+                    ragEngine = ragEngine,
+                    isMedicalApp = false
+                )
+            } else null
+            if (routedAction != null) {
+                val actionMsg = Message(
+                    id = UUID.randomUUID().toString(),
+                    conversationId = convId,
+                    role = MessageRole.ASSISTANT,
+                    senderName = routedAction.senderTitle,
+                    content = routedAction.markdownContent,
+                    status = MessageStatus.COMPLETED
+                )
+                persistMessageIfDurable(actionMsg)
+                _messages.value = _messages.value.filter { it.conversationId == convId } + actionMsg
+                if (!_isTemporaryChat.value) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            memoryManager?.captureInstantResult(
+                                conversationId = convId,
+                                userPrompt = promptText,
+                                assistantResponse = actionMsg.content,
+                                toolSummary = routedAction.executedToolId
+                            )
+                        }
+                    }
+                }
                 return@launch
             }
 
@@ -1002,7 +1077,27 @@ Run directly offline without invoking the LLM:
         _messages.value = _messages.value.filter { it.conversationId == convId } + assistantMsg
         _isStreaming.value = true
 
-        // Ensure active model is loaded in memory
+        val hybrid = inferenceEngine as? HybridInferenceEngine
+        when (hybrid?.inferenceMode ?: InferenceMode.LOCAL_ONLY) {
+            InferenceMode.CLOUD_ONLY -> hybrid?.onBeforeLocalFallback = null
+            InferenceMode.HYBRID_AUTO -> {
+                if (hybrid?.hasCloudConfiguration() == true) {
+                    hybrid.onBeforeLocalFallback = { ensureActiveLocalModelReady() }
+                } else {
+                    hybrid?.onBeforeLocalFallback = null
+                    ensureActiveLocalModelReady()
+                }
+            }
+            InferenceMode.LOCAL_ONLY -> {
+                hybrid?.onBeforeLocalFallback = null
+                ensureActiveLocalModelReady()
+            }
+        }
+
+        streamInferenceIntoMessage(convId, userPrompt, agent, assistantMsg, attachmentPath, attachmentMime, excludeUserMsgId)
+    }
+
+    private suspend fun ensureActiveLocalModelReady() {
         try {
             var activeModel = modelRepository.getActiveModel().first()
             if (activeModel == null || !java.io.File(activeModel.filePath).exists()) {
@@ -1047,8 +1142,6 @@ Run directly offline without invoking the LLM:
                 ensureModelLoaded(activeModel)
             }
         } catch (_: Throwable) { }
-
-        streamInferenceIntoMessage(convId, userPrompt, agent, assistantMsg, attachmentPath, attachmentMime, excludeUserMsgId)
     }
 
     private suspend fun streamInferenceIntoMessage(
@@ -1134,85 +1227,6 @@ Run directly offline without invoking the LLM:
             } else ""
         } else ""
 
-        if (_autoToolsEnabled.value) {
-            _liveMetrics.value = _liveMetrics.value.copy(isLive = true, phaseLabel = "Planning MCP & tools...")
-            val baseReactTools = buildList {
-                add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_math_calc", "Evaluate arithmetic expression", "{\"expression\": \"...\"}"))
-                add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_datetime", "Get current UTC/local date and time", "{}"))
-                if (ragEngine.indexedDocuments.isNotEmpty()) {
-                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_rag_search", "Search attached documents", "{\"query\": \"...\"}"))
-                }
-                if (_webSearchEnabled.value) {
-                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_web_search", "Search the live web", "{\"query\": \"...\"}"))
-                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_fetch_url", "Fetch readable text from a URL", "{\"url\": \"https://...\"}"))
-                }
-            }
-            val reactTools = com.agentx.core.context.MemoryAndMcpCoordinator.mergeReActToolSpecs(coreToolRegistry, baseReactTools)
-            val executor = com.agentx.agent.tools.AutonomousToolExecutor()
-            val memorySummaryForTools = memoryManager?.formatThreeTierForPrompt(threeTierMemories).orEmpty()
-            val reactResult = com.agentx.core.agent.orchestrator.ReActToolLoop.run(
-                userPrompt = listOf(memorySummaryForTools, ragContextBlock, webSearchBlock, userPrompt).filter { it.isNotBlank() }.joinToString("\n\n"),
-                systemPrompt = effectiveSystemPrompt.orEmpty(),
-                tools = reactTools,
-                executeTool = { toolId, argsJson ->
-                    when (toolId) {
-                        "tool_web_search" -> {
-                            val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
-                            val res = com.agentx.core.agent.tools.web.WebSearchTool.search(q, 4).getOrDefault(emptyList())
-                            com.agentx.core.agent.tools.web.WebSearchTool.formatCitationsMarkdown(res)
-                        }
-                        "tool_fetch_url" -> {
-                            val u = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "url", "")
-                            com.agentx.core.agent.tools.web.WebPageReader.fetchReadableText(u).getOrElse { "Fetch error: ${it.message}" }
-                        }
-                        "tool_rag_search" -> {
-                            val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
-                            val hits = ragEngine.retrieveRelevant(q, topK = 3) { inferenceEngine.computeEmbedding(it) }
-                            ragEngine.formatCitationsForPrompt(hits)
-                        }
-                        else -> com.agentx.core.context.MemoryAndMcpCoordinator.executeDynamicOrFallbackTool(
-                            toolRegistry = coreToolRegistry,
-                            toolId = toolId,
-                            argumentsJson = argsJson,
-                            fallbackExecutor = { id, args -> executor.execute(id, args).output }
-                        )
-                    }
-                },
-                generateOnce = { p, sys ->
-                    val sb = StringBuilder()
-                    inferenceEngine.generate(
-                        InferenceRequest(prompt = extendedConfig.formatPrompt(p), systemPrompt = sys, maxTokens = maxOutputTokens.coerceAtMost(768))
-                    ).collect { ev -> if (ev is GenerationEvent.Token) sb.append(ev.text) }
-                    sb.toString()
-                },
-                onStepStatus = { status -> _liveMetrics.value = _liveMetrics.value.copy(phaseLabel = status) }
-            )
-            if (reactResult.steps.isNotEmpty()) {
-                val traceHeader = reactResult.steps.joinToString("\n") { s -> "> Step ${s.stepIndex}: `${s.toolId}`" }
-                assistantMsg = assistantMsg.copy(
-                    content = "$traceHeader\n\n${reactResult.finalAnswer}",
-                    status = MessageStatus.COMPLETED
-                )
-                _messages.value = _messages.value.map { if (it.id == assistantMsg.id) assistantMsg else it }
-                updateMessageIfDurable(assistantMsg)
-                if (!_isTemporaryChat.value) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            memoryManager?.captureInstantResult(
-                                conversationId = convId,
-                                userPrompt = userPrompt,
-                                assistantResponse = reactResult.finalAnswer,
-                                toolSummary = reactResult.steps.joinToString(", ") { it.toolId }
-                            )
-                        }
-                    }
-                }
-                _isStreaming.value = false
-                _liveMetrics.value = _liveMetrics.value.copy(isLive = false, phaseLabel = "Done")
-                return
-            }
-        }
-
         val effectiveUserTurnPrompt = listOf(ragContextBlock, webSearchBlock, userPrompt)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
@@ -1247,11 +1261,13 @@ Run directly offline without invoking the LLM:
         }
 
         val buffer = StringBuilder()
-        val repetitionGuard = com.agentx.core.inference.util.StreamingRepetitionGuard()
+        var repetitionGuard = com.agentx.core.inference.util.StreamingRepetitionGuard()
         val startTime = System.currentTimeMillis()
         var tokenCount = 0
         var lastDbUpdateTime = System.currentTimeMillis()
         var lastUiUpdateTime = System.currentTimeMillis()
+        var lastFinishedEvent: GenerationEvent.Finished? = null
+        var lastErrorEvent: GenerationEvent.Error? = null
 
         val currentStatus = inferenceEngine.getModelStatus()
         _liveMetrics.value = LiveInferenceMetrics(
@@ -1260,21 +1276,27 @@ Run directly offline without invoking the LLM:
             tokensPerSecond = 0f,
             elapsedSeconds = 0f,
             memoryUsageMb = currentStatus.memoryUsageBytes / (1024 * 1024),
-            phaseLabel = "Evaluating prompt...",
+            phaseLabel = if (_autoToolsEnabled.value) "Agent planning..." else "Evaluating prompt...",
             engineBanner = currentStatus.engineBanner
         )
 
-        try {
-            var firstTokenTime = 0L
-            val stopSeqs = (extendedConfig.stopSequences + listOf(
-                "<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<|eot_id|>", "<|end|>", "</s>",
-                "\nUser:", "\nAssistant:"
-            )).distinct()
+        val stopSeqs = (extendedConfig.stopSequences + listOf(
+            "<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<|eot_id|>", "<|end|>", "</s>",
+            "\nUser:", "\nAssistant:"
+        )).distinct()
+
+        suspend fun runStreamingStep(
+            stepPrompt: String,
+            stepSystem: String?,
+            maxStepTokens: Int,
+            onRawToken: suspend (String) -> Unit
+        ): String {
+            val stepRawBuffer = StringBuilder()
             inferenceEngine.generate(
                 InferenceRequest(
-                    prompt = extendedConfig.formatPrompt(contextualPrompt),
-                    systemPrompt = effectiveSystemPrompt,
-                    maxTokens = maxOutputTokens,
+                    prompt = extendedConfig.formatPrompt(stepPrompt),
+                    systemPrompt = stepSystem,
+                    maxTokens = maxStepTokens,
                     temperature = activeModelConfig?.temperature ?: agent?.temperature ?: 0.7f,
                     topP = activeModelConfig?.topP ?: agent?.topP ?: 0.9f,
                     topK = extendedConfig.topK,
@@ -1289,159 +1311,220 @@ Run directly offline without invoking the LLM:
             ).collect { event ->
                 when (event) {
                     is GenerationEvent.Token -> {
-                        if (repetitionGuard.loopDetected) return@collect
-                        if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
-                        val shouldContinue = repetitionGuard.append(event.text)
-                        if (shouldContinue) {
-                            buffer.append(event.text)
-                        } else {
-                            buffer.clear()
-                            buffer.append(repetitionGuard.cleanText())
-                        }
-                        tokenCount++
-                        if (!shouldContinue) {
-                            runCatching { inferenceEngine.stopGeneration() }
-                            assistantMsg = assistantMsg.copy(
-                                content = buffer.toString(),
-                                tokenCount = tokenCount,
-                                status = MessageStatus.COMPLETED
-                            )
-                            if (_currentConversationId.value == convId) {
-                                _messages.value = _messages.value.map {
-                                    if (it.id == assistantMsg.id) assistantMsg else it
-                                }
-                            }
-                            updateMessageIfDurable(assistantMsg)
-                            _isStreaming.value = false
-                            _liveMetrics.value = _liveMetrics.value.copy(isLive = false, phaseLabel = "Done")
-                            return@collect
-                        }
-
-                        val now = System.currentTimeMillis()
-                        if (now - lastUiUpdateTime >= 40L || tokenCount <= 3) {
-                            lastUiUpdateTime = now
-                            val elapsedMs = (now - startTime).coerceAtLeast(1)
-                            val decodeWindowMs = if (firstTokenTime > 0L) (now - firstTokenTime).coerceAtLeast(1L) else elapsedMs
-                            val tps = (tokenCount * 1000f) / decodeWindowMs
-                            val liveStatus = inferenceEngine.getModelStatus()
-                            _liveMetrics.value = LiveInferenceMetrics(
-                                isLive = true,
-                                tokensGenerated = tokenCount,
-                                tokensPerSecond = tps,
-                                elapsedSeconds = elapsedMs / 1000f,
-                                memoryUsageMb = liveStatus.memoryUsageBytes / (1024 * 1024),
-                                phaseLabel = "Streaming",
-                                engineBanner = liveStatus.engineBanner
-                            )
-                            assistantMsg = assistantMsg.copy(
-                                content = buffer.toString(),
-                                tokenCount = tokenCount,
-                                status = MessageStatus.STREAMING
-                            )
-                            if (_currentConversationId.value == convId) {
-                                _messages.value = _messages.value.map {
-                                    if (it.id == assistantMsg.id) assistantMsg else it
-                                }
-                            }
-                        }
-
-                        if (now - lastDbUpdateTime >= 400L || tokenCount % 20 == 0) {
-                            lastDbUpdateTime = now
-                            updateMessageIfDurable(assistantMsg)
-                        }
+                        stepRawBuffer.append(event.text)
+                        onRawToken(event.text)
                     }
-                    is GenerationEvent.Finished -> {
-                        val elapsedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1)
-                        val completedTokens = event.completionTokens.takeIf { it > 0 } ?: tokenCount.coerceAtLeast(event.totalTokens)
-                        val finalTps = if (event.tokensPerSecond > 0) event.tokensPerSecond.toFloat() else (completedTokens * 1000f) / elapsedMs
-                        val calculatedTtft = event.ttftMs.takeIf { it > 0 } ?: if (firstTokenTime > 0L) (firstTokenTime - startTime) else elapsedMs
-                        val calculatedTps = if (event.tokensPerSecond > 0) event.tokensPerSecond else finalTps.toDouble()
-                        val kvHitPct = if (event.promptTokens > 0) ((event.cachedPromptTokens * 100.0) / event.promptTokens).toInt().coerceIn(0, 100) else 0
-                        _liveMetrics.value = _liveMetrics.value.copy(
-                            isLive = false,
-                            tokensGenerated = completedTokens,
-                            tokensPerSecond = finalTps,
-                            elapsedSeconds = elapsedMs / 1000f,
-                            phaseLabel = "Done",
-                            promptTokens = event.promptTokens,
-                            cachedPromptTokens = event.cachedPromptTokens,
-                            prefillMs = event.prefillMs,
-                            kvCacheHitPercent = kvHitPct
-                        )
-                        val citationFooter = com.agentx.core.rag.RagDocumentIngestionHelper.formatCitationFooter(ragCitations)
-                        val finalCleanText = repetitionGuard.cleanText()
+                    is GenerationEvent.Finished -> lastFinishedEvent = event
+                    is GenerationEvent.Error -> lastErrorEvent = event
+                }
+            }
+            return stepRawBuffer.toString()
+        }
+
+        suspend fun emitVisibleChunk(chunk: String) {
+            if (chunk.isEmpty() || repetitionGuard.loopDetected) return
+            val shouldContinue = repetitionGuard.append(chunk)
+            if (shouldContinue) {
+                buffer.append(chunk)
+            } else {
+                buffer.clear()
+                buffer.append(repetitionGuard.cleanText())
+                runCatching { inferenceEngine.stopGeneration() }
+                return
+            }
+            tokenCount++
+            val now = System.currentTimeMillis()
+            if (now - lastUiUpdateTime >= 40L || tokenCount <= 3) {
+                lastUiUpdateTime = now
+                val elapsedMs = (now - startTime).coerceAtLeast(1)
+                val tps = (tokenCount * 1000f) / elapsedMs
+                val liveStatus = inferenceEngine.getModelStatus()
+                _liveMetrics.value = LiveInferenceMetrics(
+                    isLive = true,
+                    tokensGenerated = tokenCount,
+                    tokensPerSecond = tps,
+                    elapsedSeconds = elapsedMs / 1000f,
+                    memoryUsageMb = liveStatus.memoryUsageBytes / (1024 * 1024),
+                    phaseLabel = "Streaming",
+                    engineBanner = liveStatus.engineBanner
+                )
+                assistantMsg = assistantMsg.copy(
+                    content = buffer.toString(),
+                    tokenCount = tokenCount,
+                    status = MessageStatus.STREAMING
+                )
+                if (_currentConversationId.value == convId) {
+                    _messages.value = _messages.value.map {
+                        if (it.id == assistantMsg.id) assistantMsg else it
+                    }
+                }
+            }
+            if (now - lastDbUpdateTime >= 400L || tokenCount % 20 == 0) {
+                lastDbUpdateTime = now
+                updateMessageIfDurable(assistantMsg)
+            }
+        }
+
+        try {
+            var usedToolSteps: List<com.agentx.core.agent.orchestrator.ReActStep> = emptyList()
+            if (_autoToolsEnabled.value) {
+                val baseReactTools = buildList {
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_math_calc", "Evaluate arithmetic expression", "{\"expression\": \"...\"}"))
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("unit_convert", "Convert units & medical labs", "{\"value\": 70, \"from\": \"kg\", \"to\": \"lb\"}"))
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_datetime", "Get current UTC/local date and time", "{}"))
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("device_diagnostics", "Check battery, thermal, network & RAM", "{}"))
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("save_memory", "Save user preference or fact to memory", "{\"fact\": \"...\"}"))
+                    add(com.agentx.core.agent.orchestrator.ReActToolSpec("recall_memory", "Search saved memory", "{\"query\": \"...\"}"))
+                    if (ragEngine.indexedDocuments.isNotEmpty()) {
+                        add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_rag_search", "Search uploaded documents", "{\"query\": \"...\"}"))
+                    }
+                    if (_webSearchEnabled.value) {
+                        add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_web_search", "Search the live web", "{\"query\": \"...\"}"))
+                        add(com.agentx.core.agent.orchestrator.ReActToolSpec("tool_fetch_url", "Fetch readable text from a URL", "{\"url\": \"https://...\"}"))
+                    }
+                }
+                val reactTools = com.agentx.core.context.MemoryAndMcpCoordinator.mergeReActToolSpecs(coreToolRegistry, baseReactTools)
+                val executor = com.agentx.agent.tools.AutonomousToolExecutor()
+                val reactResult = com.agentx.core.agent.orchestrator.ReActToolLoop.runStreaming(
+                    userPrompt = contextualPrompt,
+                    systemPrompt = effectiveSystemPrompt.orEmpty(),
+                    tools = reactTools,
+                    compactInstructions = (currentInfMode == InferenceMode.LOCAL_ONLY && maxContext <= 3072),
+                    executeTool = { toolId, argsJson ->
+                        when (toolId) {
+                            "tool_web_search" -> {
+                                val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
+                                val res = com.agentx.core.agent.tools.web.WebSearchTool.search(q, 4).getOrDefault(emptyList())
+                                com.agentx.core.agent.tools.web.WebSearchTool.formatCitationsMarkdown(res)
+                            }
+                            "tool_fetch_url" -> {
+                                val u = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "url", "")
+                                com.agentx.core.agent.tools.web.WebPageReader.fetchReadableText(u).getOrElse { "Fetch error: ${it.message}" }
+                            }
+                            "tool_rag_search", "rag_search" -> {
+                                val q = com.agentx.core.agent.orchestrator.ReActToolLoop.extractStringArg(argsJson, "query", userPrompt)
+                                val hits = ragEngine.retrieveRelevant(q, topK = 3) { inferenceEngine.computeEmbedding(it) }
+                                ragEngine.formatCitationsForPrompt(hits)
+                            }
+                            else -> com.agentx.core.context.MemoryAndMcpCoordinator.executeDynamicOrFallbackTool(
+                                toolRegistry = coreToolRegistry,
+                                toolId = toolId,
+                                argumentsJson = argsJson,
+                                fallbackExecutor = { id, args -> executor.execute(id, args).output }
+                            )
+                        }
+                    },
+                    generateStep = { p, sys, onTok -> runStreamingStep(p, sys, maxOutputTokens, onTok) },
+                    onStreamChunk = { chunk -> emitVisibleChunk(chunk) },
+                    onResetStream = {
                         buffer.clear()
-                        buffer.append(finalCleanText)
-                        assistantMsg = assistantMsg.copy(
-                            content = finalCleanText + citationFooter,
-                            tokenCount = completedTokens,
-                            status = MessageStatus.COMPLETED,
-                            ttftMs = calculatedTtft,
-                            tokensPerSecond = calculatedTps
-                        )
-                        if (_currentConversationId.value == convId) {
-                            _messages.value = _messages.value.map {
-                                if (it.id == assistantMsg.id) assistantMsg else it
-                            }
-                        }
-                        updateMessageIfDurable(assistantMsg)
-                        _isStreaming.value = false
-                        _modelStatus.value = inferenceEngine.getModelStatus()
+                        repetitionGuard = com.agentx.core.inference.util.StreamingRepetitionGuard()
+                        tokenCount = 0
+                    },
+                    onStepStatus = { status -> _liveMetrics.value = _liveMetrics.value.copy(isLive = true, phaseLabel = status) }
+                )
+                usedToolSteps = reactResult.steps
+                if (buffer.isEmpty() && reactResult.finalAnswer.isNotBlank()) {
+                    buffer.append(reactResult.finalAnswer)
+                }
+            } else {
+                runStreamingStep(contextualPrompt, effectiveSystemPrompt, maxOutputTokens) { tok ->
+                    emitVisibleChunk(tok)
+                }
+            }
 
-                        // Only extract user facts (not failed output) on error
-                        if (!_isTemporaryChat.value) {
-                            viewModelScope.launch(Dispatchers.IO) {
-                                try {
-                                    memoryManager?.captureInstantResult(
-                                        conversationId = convId,
-                                        userPrompt = userPrompt,
-                                        assistantResponse = assistantMsg.content
-                                    )
-                                    val extractedFacts = memoryManager?.extractFactsFromUserStatement(userPrompt) ?: emptyList()
-                                    for (fact in extractedFacts) {
-                                        memoryManager?.store(fact)
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                        }
+            if (lastErrorEvent != null && buffer.isEmpty()) {
+                val err = lastErrorEvent!!
+                _liveMetrics.value = _liveMetrics.value.copy(isLive = false)
+                val errorDetail = err.message.orEmpty()
+                val diagnostic = when {
+                    errorDetail.contains("unauthorized", ignoreCase = true) || errorDetail.contains("401") ->
+                        "Authentication failed (HTTP 401). Please check the API Key in Settings -> Cloud Models."
+                    errorDetail.contains("connect", ignoreCase = true) || errorDetail.contains("refused", ignoreCase = true) ->
+                        "Could not connect to model host ($errorDetail). Verify that AgentX Serve is active on your Wi-Fi network and check the IP in Settings."
+                    errorDetail.contains("No model loaded", ignoreCase = true) || errorDetail.contains("No GGUF model", ignoreCase = true) ->
+                        "No local GGUF model is loaded. Please import a .gguf model in the Models tab or select an active model."
+                    else -> errorDetail.ifBlank { "Inference generation encountered an error" }
+                }
+                assistantMsg = assistantMsg.copy(
+                    content = "⚠️ Connection / Inference Notice:\n$diagnostic\n\nTip: You can change model providers or configure endpoints in Settings.",
+                    status = MessageStatus.ERROR
+                )
+                if (_currentConversationId.value == convId) {
+                    _messages.value = _messages.value.map {
+                        if (it.id == assistantMsg.id) assistantMsg else it
                     }
-                    is GenerationEvent.Error -> {
-                        _liveMetrics.value = _liveMetrics.value.copy(isLive = false)
-                        val currentText = buffer.toString()
-                        val errorDetail = event.message.orEmpty()
-                        val diagnostic = when {
-                            errorDetail.contains("unauthorized", ignoreCase = true) || errorDetail.contains("401") ->
-                                "Authentication failed (HTTP 401). Please check the API Key in Settings -> Cloud Models."
-                            errorDetail.contains("connect", ignoreCase = true) || errorDetail.contains("refused", ignoreCase = true) ->
-                                "Could not connect to model host ($errorDetail). Verify that AgentX Serve is active on your Wi-Fi network and check the IP in Settings."
-                            errorDetail.contains("No model loaded", ignoreCase = true) || errorDetail.contains("No GGUF model", ignoreCase = true) ->
-                                "No local GGUF model is loaded. Please import a .gguf model in the Models tab or select an active model."
-                            else -> errorDetail.ifBlank { "Inference generation encountered an error" }
-                        }
-                        assistantMsg = assistantMsg.copy(
-                            content = if (currentText.isNotEmpty()) currentText else "⚠️ Connection / Inference Notice:\n$diagnostic\n\nTip: You can change model providers or configure endpoints in Settings.",
-                            status = MessageStatus.ERROR
-                        )
-                        if (_currentConversationId.value == convId) {
-                            _messages.value = _messages.value.map {
-                                if (it.id == assistantMsg.id) assistantMsg else it
-                            }
-                        }
-                        updateMessageIfDurable(assistantMsg)
-                        _isStreaming.value = false
-                        _modelStatus.value = inferenceEngine.getModelStatus()
+                }
+                updateMessageIfDurable(assistantMsg)
+                _isStreaming.value = false
+                _modelStatus.value = inferenceEngine.getModelStatus()
 
-                        // Only extract user facts (not failed output) on error
-                        if (!_isTemporaryChat.value) {
-                            viewModelScope.launch(Dispatchers.IO) {
-                                try {
-                                    val extractedFacts = memoryManager?.extractFactsFromUserStatement(userPrompt) ?: emptyList()
-                                    for (fact in extractedFacts) {
-                                        memoryManager?.store(fact)
-                                    }
-                                } catch (_: Exception) {}
+                if (!_isTemporaryChat.value) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            val extractedFacts = memoryManager?.extractFactsFromUserStatement(userPrompt) ?: emptyList()
+                            for (fact in extractedFacts) {
+                                memoryManager?.store(fact)
                             }
-                        }
+                        } catch (_: Exception) {}
+                    }
+                }
+            } else {
+                val finished = lastFinishedEvent
+                val elapsedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1)
+                val completedTokens = finished?.completionTokens?.takeIf { it > 0 } ?: tokenCount.coerceAtLeast(finished?.totalTokens ?: 0)
+                val finalTps = if ((finished?.tokensPerSecond ?: 0.0) > 0.0) finished!!.tokensPerSecond.toFloat() else (completedTokens * 1000f) / elapsedMs
+                val calculatedTtft = finished?.ttftMs?.takeIf { it > 0 } ?: elapsedMs
+                val calculatedTps = if ((finished?.tokensPerSecond ?: 0.0) > 0.0) finished!!.tokensPerSecond else finalTps.toDouble()
+                val promptToks = finished?.promptTokens ?: 0
+                val cachedToks = finished?.cachedPromptTokens ?: 0
+                val kvHitPct = if (promptToks > 0) ((cachedToks * 100.0) / promptToks).toInt().coerceIn(0, 100) else 0
+                _liveMetrics.value = _liveMetrics.value.copy(
+                    isLive = false,
+                    tokensGenerated = completedTokens,
+                    tokensPerSecond = finalTps,
+                    elapsedSeconds = elapsedMs / 1000f,
+                    phaseLabel = "Done",
+                    promptTokens = promptToks,
+                    cachedPromptTokens = cachedToks,
+                    prefillMs = finished?.prefillMs ?: 0L,
+                    kvCacheHitPercent = kvHitPct
+                )
+                val citationFooter = com.agentx.core.rag.RagDocumentIngestionHelper.formatCitationFooter(ragCitations)
+                val cleanBody = if (repetitionGuard.cleanText().isNotBlank()) repetitionGuard.cleanText() else buffer.toString()
+                val traceHeader = if (usedToolSteps.isNotEmpty()) {
+                    usedToolSteps.joinToString("\n") { s -> "> Agent Step ${s.stepIndex}: `${s.toolId}`" } + "\n\n"
+                } else ""
+                assistantMsg = assistantMsg.copy(
+                    content = traceHeader + cleanBody + citationFooter,
+                    tokenCount = completedTokens,
+                    status = MessageStatus.COMPLETED,
+                    ttftMs = calculatedTtft,
+                    tokensPerSecond = calculatedTps
+                )
+                if (_currentConversationId.value == convId) {
+                    _messages.value = _messages.value.map {
+                        if (it.id == assistantMsg.id) assistantMsg else it
+                    }
+                }
+                updateMessageIfDurable(assistantMsg)
+                _isStreaming.value = false
+                _modelStatus.value = inferenceEngine.getModelStatus()
+
+                if (!_isTemporaryChat.value) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            memoryManager?.captureInstantResult(
+                                conversationId = convId,
+                                userPrompt = userPrompt,
+                                assistantResponse = assistantMsg.content,
+                                toolSummary = usedToolSteps.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.toolId }
+                            )
+                            val extractedFacts = memoryManager?.extractFactsFromUserStatement(userPrompt) ?: emptyList()
+                            for (fact in extractedFacts) {
+                                memoryManager?.store(fact)
+                            }
+                        } catch (_: Exception) {}
                     }
                 }
             }

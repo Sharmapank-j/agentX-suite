@@ -144,7 +144,10 @@ class SettingsPreferencesManager(context: Context) {
     fun loadMinP(): Float = prefs.getFloat(KEY_MIN_P, 0.05f).coerceIn(0f, 0.5f)
     fun saveMinP(minP: Float) = prefs.edit().putFloat(KEY_MIN_P, minP.coerceIn(0f, 0.5f)).apply()
 
-    fun loadContextLength(): Int = prefs.getInt(KEY_CONTEXT_LENGTH, 4096).coerceIn(1024, 8192)
+    fun loadContextLength(): Int {
+        val defaultCtx = if (com.agentx.core.device.HardwareProfiler.getMemorySnapshot().totalRamMb in 1L..6800L) 2048 else 4096
+        return prefs.getInt(KEY_CONTEXT_LENGTH, defaultCtx).coerceIn(1024, 8192)
+    }
     fun saveContextLength(ctx: Int) = prefs.edit().putInt(KEY_CONTEXT_LENGTH, ctx.coerceIn(1024, 8192)).apply()
 
     fun loadGpuOffloadEnabled(): Boolean = prefs.getBoolean(KEY_GPU_OFFLOAD, true)

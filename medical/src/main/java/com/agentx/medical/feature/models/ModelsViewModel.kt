@@ -318,23 +318,6 @@ class ModelsViewModel(
                         if (shouldActivate) {
                             hasActive = true
                             modelRepository.setActiveModel(newModel.id)
-                            if (inferenceEngine != null) {
-                                try {
-                                    inferenceEngine.loadModel(buildModelConfig(newModel))
-                                    syncRuntimeStatus()
-                                } catch (_: Exception) {}
-                            }
-                        }
-                    } else if (existing.isActive && inferenceEngine != null) {
-                        val curState = inferenceEngine.getModelStatus().state
-                        if (curState != ModelLifecycleState.LOADED &&
-                            curState != ModelLifecycleState.LOADING &&
-                            curState != ModelLifecycleState.GENERATING
-                        ) {
-                            try {
-                                inferenceEngine.loadModel(buildModelConfig(existing))
-                                syncRuntimeStatus()
-                            } catch (_: Exception) {}
                         }
                     }
                 }
@@ -343,12 +326,6 @@ class ModelsViewModel(
             if (allModelsNow.none { it.isActive } && allModelsNow.isNotEmpty()) {
                 val firstValid = allModelsNow.firstOrNull { File(it.filePath).exists() } ?: allModelsNow.first()
                 modelRepository.setActiveModel(firstValid.id)
-                if (inferenceEngine != null && File(firstValid.filePath).exists()) {
-                    try {
-                        inferenceEngine.loadModel(buildModelConfig(firstValid))
-                        syncRuntimeStatus()
-                    } catch (_: Exception) {}
-                }
             }
             refreshStorageMetrics()
             syncRuntimeStatus()

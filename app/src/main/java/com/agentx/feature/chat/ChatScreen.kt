@@ -1194,12 +1194,16 @@ fun ChatScreen(
         )
     }
 
-    // Quick Instant Tools Sheet (<2 ms offline deterministic tools)
+    // Quick Instant Agent Toolkit Sheet (Tools, Functions & Agentic Actions)
     if (showQuickToolsSheet) {
         QuickToolsBottomSheet(
             onDismiss = { showQuickToolsSheet = false },
             onRunTool = { toolId, args ->
                 viewModel.runDeterministicTool(toolId, args)
+                showQuickToolsSheet = false
+            },
+            onExecuteAction = { actionType, title, payload ->
+                viewModel.executeBuiltInAction(actionType, title, payload)
                 showQuickToolsSheet = false
             },
             onSendSlashHelp = {
@@ -2133,7 +2137,7 @@ fun ChatInputBar(
                         selected = autoToolsEnabled,
                         onClick = onToggleAutoTools,
                         modifier = Modifier.height(30.dp),
-                        label = { Text("Auto Tools", fontSize = 11.sp) }
+                        label = { Text("Agent Mode", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = false,
@@ -3034,11 +3038,16 @@ private fun ProviderTabChip(
 fun QuickToolsBottomSheet(
     onDismiss: () -> Unit,
     onRunTool: (toolId: String, argumentsJson: String) -> Unit,
+    onExecuteAction: (type: com.agentx.core.agent.actions.AgentActionType, title: String, payload: Map<String, String>) -> Unit = { _, _, _ -> },
     onSendSlashHelp: () -> Unit
 ) {
     var selectedTool by remember { mutableStateOf("tool_math_calc") }
     var exprInput by remember { mutableStateOf("") }
     var jsonInput by remember { mutableStateOf("") }
+    var convValue by remember { mutableStateOf("70") }
+    var convFrom by remember { mutableStateOf("kg") }
+    var convTo by remember { mutableStateOf("lb") }
+    var memoryInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -3047,6 +3056,7 @@ fun QuickToolsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -3054,21 +3064,24 @@ fun QuickToolsBottomSheet(
                 Icon(Icons.Default.Bolt, contentDescription = null, tint = WA_ACCENT)
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Instant Deterministic Tools (<2 ms)", fontWeight = FontWeight.Bold, color = WA_TEXT_PRIMARY, style = MaterialTheme.typography.titleMedium)
-                    Text("Run 100% offline with zero LLM wait • Also type /help in chat", color = WA_TEXT_SECONDARY, style = MaterialTheme.typography.labelSmall)
+                    Text("Built-In AI Agent Toolkit", fontWeight = FontWeight.Bold, color = WA_TEXT_PRIMARY, style = MaterialTheme.typography.titleMedium)
+                    Text("Tools, Functions & Agentic Actions • Also trigger naturally in chat", color = WA_TEXT_SECONDARY, style = MaterialTheme.typography.labelSmall)
                 }
             }
 
+            Text("System & Memory Functions", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = WA_TEXT_SECONDARY)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val quickPresets = listOf(
+                val fnPresets = listOf(
+                    "🔋 Telemetry" to { onRunTool("tool_device_status", "{}") },
+                    "🧠 Recall Memory" to { onRunTool("recall_memory", """{"query":""}""") },
+                    "📚 RAG Docs" to { onRunTool("rag_search", """{"query":""}""") },
                     "🕒 Date & Time" to { onRunTool("tool_datetime", "{}") },
-                    "💾 Storage Free" to { onRunTool("tool_free_storage", "{}") },
-                    "🧠 RAM Status" to { onRunTool("tool_memory_status", "{}") },
-                    "📱 Device Info" to { onRunTool("tool_device_status", "{}") },
-                    "❓ /help" to onSendSlashHelp
+                    "💾 Storage" to { onRunTool("tool_free_storage", "{}") },
+                    "📊 RAM Status" to { onRunTool("tool_memory_status", "{}") },
+                    "❓ Catalog" to onSendSlashHelp
                 )
-                items(quickPresets.size) { idx ->
-                    val (label, action) = quickPresets[idx]
+                items(fnPresets.size) { idx ->
+                    val (label, action) = fnPresets[idx]
                     Surface(
                         onClick = action,
                         shape = RoundedCornerShape(12.dp),
@@ -3085,78 +3098,203 @@ fun QuickToolsBottomSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("tool_math_calc" to "Calculator", "tool_json_validator" to "JSON Validator").forEach { (id, title) ->
+            Text("Android Agentic Actions", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = WA_TEXT_SECONDARY)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val actionPresets = listOf(
+                    "⏱ Timer (5m)" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.SET_TIMER,
+                            "Set 5-minute countdown timer",
+                            mapOf("seconds" to "300", "label" to "AgentX Timer")
+                        )
+                    },
+                    "⏰ Alarm (07:00)" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.SET_ALARM,
+                            "Set alarm for 07:00 AM",
+                            mapOf("hour" to "7", "minute" to "0", "label" to "AgentX Alarm")
+                        )
+                    },
+                    "📅 Calendar Event" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.CREATE_CALENDAR_EVENT,
+                            "Schedule Calendar Event",
+                            mapOf("title" to "AgentX Scheduled Review")
+                        )
+                    },
+                    "✉️ Compose Email" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.COMPOSE_EMAIL,
+                            "Compose Email Draft",
+                            mapOf("subject" to "AgentX Summary")
+                        )
+                    },
+                    "⚙️ Settings / RAG" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.OPEN_SCREEN,
+                            "Open Settings & RAG Connections",
+                            mapOf("screen" to "settings")
+                        )
+                    }
+                )
+                items(actionPresets.size) { idx ->
+                    val (label, action) = actionPresets[idx]
+                    Surface(
+                        onClick = action,
+                        shape = RoundedCornerShape(12.dp),
+                        color = WA_BG,
+                        border = BorderStroke(1.dp, WA_ACCENT.copy(alpha = 0.3f))
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WA_TEXT_PRIMARY,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "tool_math_calc" to "Calculator",
+                    "tool_unit_convert" to "Units",
+                    "save_memory" to "Save Memory",
+                    "tool_json_validator" to "JSON"
+                ).forEach { (id, title) ->
                     val active = selectedTool == id
                     Surface(
                         onClick = { selectedTool = id },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (active) WA_ACCENT.copy(alpha = 0.2f) else WA_BG,
-                        modifier = Modifier.weight(1f)
+                        color = if (active) WA_ACCENT.copy(alpha = 0.2f) else WA_BG
                     ) {
                         Text(
                             title,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             color = if (active) WA_ACCENT else WA_TEXT_SECONDARY,
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp)
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 14.dp)
                         )
                     }
                 }
             }
 
-            if (selectedTool == "tool_math_calc") {
-                OutlinedTextField(
-                    value = exprInput,
-                    onValueChange = { exprInput = it },
-                    label = { Text("Expression (e.g. 15 * (4 + 6) / 2)", color = WA_TEXT_SECONDARY) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Surface(
-                    onClick = {
-                        if (exprInput.isNotBlank()) {
-                            val safe = exprInput.replace("\\", "\\\\").replace("\"", "\\\"")
-                            onRunTool("tool_math_calc", """{"expression":"$safe"}""")
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = WA_ACCENT,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "Calculate Deterministically",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+            when (selectedTool) {
+                "tool_math_calc" -> {
+                    OutlinedTextField(
+                        value = exprInput,
+                        onValueChange = { exprInput = it },
+                        label = { Text("Expression (e.g. 15 * (4 + 6) / 2)", color = WA_TEXT_SECONDARY) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    Surface(
+                        onClick = {
+                            if (exprInput.isNotBlank()) {
+                                val encoded = org.json.JSONObject.quote(exprInput)
+                                onRunTool("tool_math_calc", """{"expression":$encoded}""")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = WA_ACCENT,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Calculate Deterministically",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                        )
+                    }
                 }
-            } else {
-                OutlinedTextField(
-                    value = jsonInput,
-                    onValueChange = { jsonInput = it },
-                    label = { Text("Paste JSON string to validate", color = WA_TEXT_SECONDARY) },
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Surface(
-                    onClick = {
-                        if (jsonInput.isNotBlank()) {
-                            val encoded = org.json.JSONObject.quote(jsonInput)
-                            onRunTool("tool_json_validator", """{"json_content":$encoded}""")
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = WA_ACCENT,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "Validate JSON Structure",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                "tool_unit_convert" -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = convValue, onValueChange = { convValue = it }, label = { Text("Value") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = convFrom, onValueChange = { convFrom = it }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = convTo, onValueChange = { convTo = it }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Surface(
+                        onClick = {
+                            val v = convValue.toDoubleOrNull()
+                            if (v != null && convFrom.isNotBlank() && convTo.isNotBlank()) {
+                                val f = org.json.JSONObject.quote(convFrom)
+                                val t = org.json.JSONObject.quote(convTo)
+                                onRunTool("tool_unit_convert", """{"value":$v,"from":$f,"to":$t}""")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = WA_ACCENT,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Convert Units",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                        )
+                    }
+                }
+                "save_memory" -> {
+                    OutlinedTextField(
+                        value = memoryInput,
+                        onValueChange = { memoryInput = it },
+                        label = { Text("Fact or preference to remember", color = WA_TEXT_SECONDARY) },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    Surface(
+                        onClick = {
+                            if (memoryInput.isNotBlank()) {
+                                val encoded = org.json.JSONObject.quote(memoryInput)
+                                onRunTool("save_memory", """{"fact":$encoded,"tier":"RECENT"}""")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = WA_ACCENT,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Save to Persistent Memory",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                        )
+                    }
+                }
+                else -> {
+                    OutlinedTextField(
+                        value = jsonInput,
+                        onValueChange = { jsonInput = it },
+                        label = { Text("Paste JSON string to validate", color = WA_TEXT_SECONDARY) },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        onClick = {
+                            if (jsonInput.isNotBlank()) {
+                                val encoded = org.json.JSONObject.quote(jsonInput)
+                                onRunTool("tool_json_validator", """{"json_content":$encoded}""")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = WA_ACCENT,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Validate JSON Structure",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))

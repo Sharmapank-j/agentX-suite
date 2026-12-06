@@ -1,6 +1,8 @@
 package com.agentx.medical
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import com.agentx.medical.core.inference.ModelLifecycleState
 import com.agentx.medical.core.agent.orchestrator.ClinicalAgentExecutor
 import com.agentx.medical.core.agent.orchestrator.ClinicalSupervisor
 import com.agentx.medical.core.agent.prompts.PromptManager
@@ -214,13 +216,23 @@ class AgentXMedicalApplication : Application() {
         memoryManager = com.agentx.core.memory.DefaultLongTermMemoryManager(
             persistenceBridge = com.agentx.medical.data.repository.RoomMemoryPersistenceBridge(database.memoryDao())
         )
+        com.agentx.core.agent.actions.AgentRuntimeHost.telemetryProvider = {
+            com.agentx.core.agent.actions.AndroidTelemetryProvider(this).snapshot()
+        }
+        com.agentx.core.agent.actions.AgentRuntimeHost.actionHandler = { req ->
+            com.agentx.core.agent.actions.AndroidAgentActionHandler(
+                context = this,
+                isRemoteActionAllowed = {
+                    hybridInferenceEngine.inferenceMode != com.agentx.medical.core.inference.InferenceMode.LOCAL_ONLY
+                }
+            ).handle(req)
+        }
         coreToolRegistry = com.agentx.core.agent.tools.ToolRegistry()
         val localMcpClient = com.agentx.core.agent.tools.LocalMcpClient(
             serverName = "AgentX-Medical-Embedded-MCP",
-            initialTools = listOf(
-                com.agentx.core.agent.tools.CalculatorTool(),
-                com.agentx.core.agent.tools.SystemTimeTool(),
-                com.agentx.core.agent.tools.MemoryStatusTool()
+            initialTools = com.agentx.core.agent.actions.BuiltInAgentToolkitFactory.buildCoreExecutors(
+                memoryManager = memoryManager,
+                ragEngine = ragEngine
             )
         )
         mcpServerRegistry = com.agentx.core.agent.tools.mcp.McpServerRegistry(
@@ -305,19 +317,7 @@ class AgentXMedicalApplication : Application() {
                             )
                             modelRepository.addModel(newModel)
                             modelRepository.setActiveModel(newModel.id)
-                            inferenceEngine.loadModel(
-                                ModelConfig(
-                                    modelId = newModel.id,
-                                    modelPath = newModel.filePath,
-                                    contextLength = preferencesManager.loadContextLength().coerceIn(512, 8192),
-                                    threads = preferencesManager.loadThreads().coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
-                                    gpuLayers = preferencesManager.effectiveGpuLayers(),
-                                    temperature = newModel.temperature,
-                                    topP = newModel.topP,
-                                    flashAttention = preferencesManager.loadFlashAttention(),
-                                    kvQuantQ8 = preferencesManager.loadKvQuantQ8()
-                                )
-                            )
+                            // Defer heavyweight native GGUF weight loading until local inference actually runs.
                             break
                         }
                         if (modelRepository.getAllModels().first().isNotEmpty()) break
@@ -327,22 +327,37 @@ class AgentXMedicalApplication : Application() {
                         ?: current.firstOrNull { File(it.filePath).exists() }
                     if (active != null) {
                         modelRepository.setActiveModel(active.id)
-                        inferenceEngine.loadModel(
-                            ModelConfig(
-                                modelId = active.id,
-                                modelPath = active.filePath,
-                                contextLength = preferencesManager.loadContextLength().coerceIn(512, 8192),
-                                threads = preferencesManager.loadThreads().coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
-                                gpuLayers = preferencesManager.effectiveGpuLayers(),
-                                temperature = active.temperature,
-                                topP = active.topP,
-                                flashAttention = preferencesManager.loadFlashAttention(),
-                                kvQuantQ8 = preferencesManager.loadKvQuantQ8()
-                            )
-                        )
                     }
                 }
             } catch (_: Exception) {}
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // 10/15 = RUNNING_LOW/RUNNING_CRITICAL (checked by value to avoid API 34 deprecation warnings).
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level == 10 || level == 15) {
+            unloadIdleLocalModel()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        unloadIdleLocalModel()
+    }
+
+    private fun unloadIdleLocalModel() {
+        if (!::inferenceEngine.isInitialized) return
+        val state = inferenceEngine.getModelStatus().state
+        if (state == ModelLifecycleState.LOADED || state == ModelLifecycleState.ERROR) {
+            appScope.launch {
+                try {
+                    val latest = inferenceEngine.getModelStatus().state
+                    if (latest == ModelLifecycleState.LOADED || latest == ModelLifecycleState.ERROR) {
+                        inferenceEngine.unloadModel()
+                    }
+                } catch (_: Throwable) {}
+            }
         }
     }
 }

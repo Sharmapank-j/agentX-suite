@@ -437,6 +437,9 @@ class LocalModelServerEngine(
         repetitionPenalty: Float = 1.1f,
         seed: Int = 0
     ): Flow<String> = flow {
+        if (!inferenceEngine.isModelLoaded && _activeModel.filePath != null) {
+            loadModel(_activeModel.id)
+        }
         check(inferenceEngine.isModelLoaded) { "Load a local GGUF model before serving completions." }
         _status = LocalModelStatus.GENERATING
         try {
@@ -511,6 +514,9 @@ class LocalModelServerEngine(
     suspend fun computeEmbedding(text: String): FloatArray? {
         synchronized(embeddingCache) {
             embeddingCache[text]?.let { return it }
+        }
+        if (!inferenceEngine.isModelLoaded && _activeModel.filePath != null) {
+            loadModel(_activeModel.id)
         }
         val vec = inferenceEngine.computeEmbedding(text) ?: return null
         synchronized(embeddingCache) {

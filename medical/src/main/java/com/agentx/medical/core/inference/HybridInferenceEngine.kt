@@ -28,6 +28,13 @@ class HybridInferenceEngine(
 
     var inferenceMode: InferenceMode = InferenceMode.LOCAL_ONLY
 
+    /** Optional hook invoked right before local fallback generation when no local model is loaded yet. */
+    var onBeforeLocalFallback: (suspend () -> Unit)? = null
+
+    fun hasCloudConfiguration(): Boolean =
+        cloudEngine.config.provider == CloudProvider.CUSTOM_GATEWAY ||
+            cloudEngine.config.apiKeyFor(CloudProvider.GEMINI).isNotBlank()
+
     val localEngine: InferenceEngine
         get() = llamaEngine
 
@@ -40,10 +47,7 @@ class HybridInferenceEngine(
             InferenceMode.LOCAL_ONLY -> localEngine.generate(request)
             InferenceMode.CLOUD_ONLY -> cloudEngine.generate(request)
             InferenceMode.HYBRID_AUTO -> channelFlow {
-                val hasCloudKey = cloudEngine.config.provider == CloudProvider.CUSTOM_GATEWAY ||
-                        cloudEngine.config.apiKeyFor(CloudProvider.GEMINI).isNotBlank()
-
-                if (hasCloudKey) {
+                if (hasCloudConfiguration()) {
                     var hasEmittedCloudToken = false
                     var cloudFailed = false
                     var lastCloudError: GenerationEvent.Error? = null
@@ -80,8 +84,13 @@ class HybridInferenceEngine(
                     }
 
                     if (cloudFailed) {
-                        val localLoaded = localEngine.getModelStatus().state == ModelLifecycleState.LOADED ||
+                        var localLoaded = localEngine.getModelStatus().state == ModelLifecycleState.LOADED ||
                             localEngine.getModelStatus().state == ModelLifecycleState.GENERATING
+                        if (!localLoaded) {
+                            onBeforeLocalFallback?.invoke()
+                            localLoaded = localEngine.getModelStatus().state == ModelLifecycleState.LOADED ||
+                                localEngine.getModelStatus().state == ModelLifecycleState.GENERATING
+                        }
                         if (!localLoaded && lastCloudError != null) {
                             send(
                                 GenerationEvent.Error(

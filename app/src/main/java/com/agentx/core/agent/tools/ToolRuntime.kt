@@ -433,21 +433,18 @@ class AutonomousToolExecutor : ToolExecutor {
                     ToolCallResult(toolId, out, true)
                 }
                 "tool_device_status" -> {
-                    val model = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
-                    val os = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
-                    val cores = Runtime.getRuntime().availableProcessors()
-                    val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-                    val out = """
-## Device Hardware & System Status
-• Device: **$model**
-• OS: **$os**
-• CPU Cores: **$cores**
-• Primary ABI: **$abi**
-• Network State: **Offline (Air-Gapped / Local Inference)**
-• Thermal Condition: **Normal**
-• Battery State: **Optimal**
-                    """.trimIndent()
-                    ToolCallResult(toolId, out, true)
+                    val snap = com.agentx.core.agent.actions.AgentRuntimeHost.readTelemetry()
+                    ToolCallResult(toolId, com.agentx.core.agent.actions.LiveDeviceDiagnosticsTool.formatSnapshot(snap), true)
+                }
+                "tool_unit_convert" -> {
+                    val value = args["value"]?.jsonPrimitive?.doubleOrNull ?: return@execute ToolCallResult(toolId, "Missing numeric 'value' argument.", false, "Missing value")
+                    val from = args["from"]?.jsonPrimitive?.content ?: ""
+                    val to = args["to"]?.jsonPrimitive?.content ?: ""
+                    val analyte = args["analyte"]?.jsonPrimitive?.content ?: ""
+                    com.agentx.core.agent.actions.BuiltInUnitConverter.convert(value, from, to, analyte).fold(
+                        onSuccess = { ToolCallResult(toolId, it.second, true) },
+                        onFailure = { ToolCallResult(toolId, "Unit conversion failed: ${it.message}", false, it.message) }
+                    )
                 }
                 "tool_free_storage" -> {
                     val dataDir = try { Environment.getDataDirectory() } catch (_: Throwable) { File("/") }

@@ -794,6 +794,8 @@ fun ChatScreen(
                             publicLitEnabled = state.publicLiteratureSearchEnabled,
                             isLocalOnlyMode = state.isLocalOnlyMode,
                             onTogglePublicLit = viewModel::togglePublicLiteratureSearch,
+                            autoToolsEnabled = state.autoToolsEnabled,
+                            onToggleAutoTools = viewModel::toggleAutoTools,
                             onStartVoiceMode = {
                                 val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                                     medicalContext,
@@ -1173,12 +1175,16 @@ fun ChatScreen(
         }
     }
 
-    // Bedside Clinical Tools Bottom Sheet (<2 ms deterministic calculators + citations)
+    // Bedside Clinical Tools & Built-in Agent Actions Sheet
     if (showClinicalToolsSheet) {
         ClinicalToolsBottomSheet(
             onDismiss = { showClinicalToolsSheet = false },
             onRunTool = { title, toolId, argsJson ->
                 viewModel.runClinicalToolDirect(title, toolId, argsJson)
+                showClinicalToolsSheet = false
+            },
+            onExecuteAction = { actionType, title, payload ->
+                viewModel.executeBuiltInAction(actionType, title, payload)
                 showClinicalToolsSheet = false
             },
             onSendSlashHelp = {
@@ -1642,6 +1648,8 @@ fun ChatInputBar(
     publicLitEnabled: Boolean = false,
     isLocalOnlyMode: Boolean = true,
     onTogglePublicLit: () -> Unit = {},
+    autoToolsEnabled: Boolean = true,
+    onToggleAutoTools: () -> Unit = {},
     onStartVoiceMode: () -> Unit = {}
 ) {
     var showStyleDialog by remember { mutableStateOf(false) }
@@ -1737,10 +1745,17 @@ fun ChatInputBar(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Clinical Tools (⚕)") },
+                            text = { Text("Clinical Tools & Actions (⚕)") },
                             onClick = {
                                 optionsOpen = false
                                 onOpenTools()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Agent Mode (Tools & Memory): ${if (autoToolsEnabled) "ON" else "OFF"}") },
+                            onClick = {
+                                optionsOpen = false
+                                onToggleAutoTools()
                             }
                         )
                         DropdownMenuItem(
@@ -2099,6 +2114,7 @@ private fun EmptyMedicalChatPlaceholder(
 fun ClinicalToolsBottomSheet(
     onDismiss: () -> Unit,
     onRunTool: (title: String, toolId: String, argumentsJson: String) -> Unit,
+    onExecuteAction: (type: com.agentx.core.agent.actions.AgentActionType, title: String, payload: Map<String, String>) -> Unit = { _, _, _ -> },
     onSendSlashHelp: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf("egfr") }
@@ -2189,6 +2205,51 @@ fun ClinicalToolsBottomSheet(
                 }
                 TextButton(onClick = onSendSlashHelp) {
                     Text("/help", color = ClinicalTealBright, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Quick Agentic Actions & Memory Functions
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                val quickPresets = listOf(
+                    "🔋 Telemetry" to { onRunTool("Device Telemetry", "tool_device_status", "{}") },
+                    "🕒 Clock" to { onRunTool("Current Time", "tool_datetime", "{}") },
+                    "🧠 Recall Memory" to { onRunTool("Recall Memory", "recall_memory", """{"query":""}""") },
+                    "📚 RAG Docs" to { onRunTool("Knowledge Docs", "rag_search", """{"query":""}""") },
+                    "⏱ Timer (5m)" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.SET_TIMER,
+                            "Clinical Timer (5 min)",
+                            mapOf("seconds" to "300", "label" to "Clinical Monitoring")
+                        )
+                    },
+                    "📅 Calendar" to {
+                        onExecuteAction(
+                            com.agentx.core.agent.actions.AgentActionType.CREATE_CALENDAR_EVENT,
+                            "Schedule Patient Follow-Up",
+                            mapOf("title" to "Clinical Follow-Up")
+                        )
+                    }
+                )
+                quickPresets.forEach { (label, act) ->
+                    Surface(
+                        onClick = act,
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, ClinicalTealBright.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ClinicalTealBright,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 

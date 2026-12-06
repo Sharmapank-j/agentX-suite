@@ -1,6 +1,8 @@
 package com.agentx.admin
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import com.agentx.admin.models.LocalModelStatus
 import com.agentx.admin.server.AgentXAdminServer
 import com.agentx.admin.server.AgentXNsdHelper
 import com.agentx.admin.server.ClientManager
@@ -11,6 +13,7 @@ import com.agentx.admin.server.ThermalBatteryManager
 import com.agentx.admin.server.TunnelManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class AgentXAdminApplication : Application() {
@@ -51,6 +54,8 @@ class AgentXAdminApplication : Application() {
     lateinit var server: AgentXAdminServer
         private set
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         val otaDir = java.io.File(filesDir, "ota_components")
@@ -71,14 +76,37 @@ class AgentXAdminApplication : Application() {
         server = AgentXAdminServer(clientManager, cloudGateway, localEngine, thermalManager, tlsManager, tunnelManager, otaRegistry)
         pairingManager = com.agentx.admin.server.PairingManager(this, server, localEngine, tunnelManager)
 
-        // Automatically scan and register on-device storage models on startup
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        // Scan and register on-device GGUF metadata on startup; defer heavy weight load until inference or explicit load.
+        appScope.launch {
             try {
-                val found = localEngine.scanStorageForModels(this@AgentXAdminApplication)
-                if (found.isNotEmpty()) {
-                    localEngine.loadModel(found.first().id)
-                }
+                localEngine.scanStorageForModels(this@AgentXAdminApplication)
             } catch (_: Exception) {}
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Avoid evicting while actively serving LAN/tunnel requests unless the system hits RUNNING_CRITICAL/BACKGROUND+.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level == 15) {
+            unloadIdleServerModel()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        unloadIdleServerModel()
+    }
+
+    private fun unloadIdleServerModel() {
+        if (!::localEngine.isInitialized) return
+        if (localEngine.status == LocalModelStatus.LOADED && !localEngine.activeModel.isServing) {
+            appScope.launch {
+                try {
+                    if (localEngine.status == LocalModelStatus.LOADED && !localEngine.activeModel.isServing) {
+                        localEngine.unloadModel()
+                    }
+                } catch (_: Throwable) {}
+            }
         }
     }
 }

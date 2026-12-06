@@ -65,6 +65,28 @@ fun AgentXMedicalNavGraph(
     val isImeVisible = WindowInsets.isImeVisible || WindowInsets.ime.getBottom(density) > 0
     val isBottomBarVisible = Screen.bottomNavItems.any { it.route == currentRoute } && !isImeVisible
 
+    androidx.compose.runtime.DisposableEffect(navController) {
+        com.agentx.core.agent.actions.AgentRuntimeHost.screenNavigator = { target ->
+            val route = when (target.lowercase().trim()) {
+                "settings", "rag" -> Screen.Settings.route
+                "models" -> Screen.Models.route
+                "agents" -> Screen.Agents.route
+                "teams" -> Screen.TeamBuilder.createRoute(null)
+                "profile" -> Screen.Profile.route
+                "permissions" -> Screen.ToolPermissions.route
+                "monitor" -> Screen.ExecutionMonitor.route
+                else -> null
+            }
+            if (route != null) {
+                navController.navigate(route) { launchSingleTop = true }
+                true
+            } else false
+        }
+        onDispose {
+            com.agentx.core.agent.actions.AgentRuntimeHost.screenNavigator = null
+        }
+    }
+
     Scaffold(
         modifier = modifier
     ) { paddingValues ->
